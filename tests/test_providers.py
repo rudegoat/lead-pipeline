@@ -8,6 +8,8 @@ AIARK_REVERSE_LOOKUP = {  # shape observed live, incl. literal "None" strings
                 "full_name": "Patrick S.", "headline": "Product at Stripe",
                 "title": "Product Manager", "summary": "None"},
     "link": {"linkedin": "https://www.linkedin.com/in/example"},
+    "location": {"city": "New York City Metropolitan Area",
+                 "country": "United States", "state": "None"},
     "industry": "Information Technology & Services",
     "position_groups": [{
         "company": {"name": "Stripe",
@@ -42,6 +44,9 @@ def test_aiark_person_parse_handles_none_strings_and_position_groups():
     assert parsed["company_name"] == "Stripe"
     assert parsed["employee_count"] == 10000
     assert parsed["industry"] == "Information Technology & Services"
+    assert parsed["person_city"] == "New York City Metropolitan Area"
+    assert parsed["person_country"] == "United States"
+    assert parsed["person_linkedin"] == "https://www.linkedin.com/in/example"
 
 
 def test_aiark_person_guard_discards_wrong_employer():

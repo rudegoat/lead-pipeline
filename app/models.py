@@ -28,6 +28,9 @@ class Enrichment(BaseModel):
     founded_year: int | None = None
     linkedin_url: str = ""
     phone: str = ""
+    person_city: str = ""
+    person_country: str = ""
+    person_linkedin: str = ""
 
 
 class PipelineResult(BaseModel):

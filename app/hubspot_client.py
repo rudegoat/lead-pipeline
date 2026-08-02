@@ -108,9 +108,11 @@ class HubSpotClient:
         return results[0]["id"] if results else None
 
     def upsert_contact(self, email: str, properties: dict) -> tuple[str, bool]:
-        """Returns (contact_id, created)."""
+        """Returns (contact_id, created). Empty values are dropped so a
+        sparse re-submission never blanks previously enriched fields."""
         existing = self.find_contact_by_email(email)
-        props = {"email": email, **properties}
+        props = {"email": email,
+                 **{k: v for k, v in properties.items() if v not in ("", None)}}
         if existing:
             self._request("PATCH", f"/crm/v3/objects/contacts/{existing}",
                           json={"properties": props})

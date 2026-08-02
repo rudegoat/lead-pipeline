@@ -119,12 +119,17 @@ class AIArkProvider(EnrichmentProvider):
             return {}
 
         employees = org.get("employees") or {}
+        location = data.get("location") or {}
+        link = data.get("link") or {}
         return {
             "job_title": title,
             "company_name": org_name,
             "industry": _clean(data.get("industry")),
             "employee_count": _to_int(employees.get("end")) or _to_int(employees.get("start")),
             "linkedin_url": _clean(org.get("url")),
+            "person_city": _clean(location.get("city")) or _clean(location.get("short")),
+            "person_country": _clean(location.get("country")),
+            "person_linkedin": _clean(link.get("linkedin")),
         }
 
     def _parse_company(self, data: dict) -> dict:
