@@ -1,0 +1,105 @@
+"""Pipeline orchestration: enrich -> score -> upsert (dedupe) -> route -> alert.
+
+Failure philosophy:
+- transient API errors retry inside the HubSpot client (backoff);
+- anything that still fails lands the full payload in dead_letter.jsonl with
+  the error, so no lead is ever silently lost;
+- enrichment failure is NOT an error -- the lead proceeds unenriched.
+"""
+import json
+import logging
+from datetime import datetime, timezone
+
+from app import config
+from app.dedupe import company_domain
+from app.enrichment import enrich_lead
+from app.hubspot_client import FakeHubSpot, HubSpotClient
+from app.models import LeadPayload, PipelineResult
+from app.routing import RoundRobin
+from app.scoring import score_lead
+from app.slack import send_lead_alert
+
+log = logging.getLogger(__name__)
+
+_crm = None
+
+
+def get_crm():
+    """Process-wide CRM client (fake in MOCK mode)."""
+    global _crm
+    if _crm is None:
+        _crm = FakeHubSpot() if config.MOCK else HubSpotClient(config.HUBSPOT_TOKEN)
+    return _crm
+
+
+def dead_letter(payload: dict, error: str) -> None:
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(),
+        "error": error,
+        "payload": payload,
+    }
+    with open(config.DEAD_LETTER_PATH, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry) + "\n")
+    log.error("dead-lettered lead %s: %s", payload.get("email"), error)
+
+
+def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) -> PipelineResult:
+    crm = crm or get_crm()
+    router = router or RoundRobin()
+
+    enrichment = enrich_lead(lead)          # never raises; worst case source="none"
+    score, reasons = score_lead(lead, enrichment)
+
+    try:
+        company_name = enrichment.company_name or lead.company
+        domain = company_domain(lead.email, lead.website)
+
+        company_id, company_created = "", False
+        if company_name or domain:
+            company_id, company_created = crm.upsert_company(
+                domain,
+                company_name or domain,
+                {
+                    "industry": enrichment.industry,
+                    "numberofemployees": enrichment.employee_count,
+                    "description": enrichment.company_description,
+                },
+            )
+
+        contact_id, contact_created = crm.upsert_contact(
+            lead.email,
+            {
+                "firstname": lead.first_name,
+                "lastname": lead.last_name,
+                "jobtitle": enrichment.job_title,
+                "hs_lead_status": "NEW",
+                "website": lead.website,
+            },
+        )
+        if company_id:
+            crm.associate_contact_company(contact_id, company_id)
+
+        owner = ""
+        if contact_created:  # don't steal ownership on repeat submissions
+            owner = router.next_owner(crm.list_owner_emails())
+            if owner:
+                crm.assign_owner(contact_id, owner)
+
+        send_lead_alert(lead, score, reasons, owner, contact_id, enrichment.source)
+
+        return PipelineResult(
+            status="processed",
+            contact_id=contact_id,
+            company_id=company_id,
+            contact_created=contact_created,
+            company_created=company_created,
+            score=score,
+            score_reasons=reasons,
+            owner=owner,
+            enrichment_source=enrichment.source,
+        )
+    except Exception as exc:  # noqa: BLE001 -- boundary: nothing may escape unlogged
+        dead_letter(lead.model_dump(), f"{type(exc).__name__}: {exc}")
+        return PipelineResult(status="dead_letter", score=score,
+                              enrichment_source=enrichment.source,
+                              error=str(exc))
