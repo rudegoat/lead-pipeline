@@ -25,10 +25,12 @@ _crm = None
 
 
 def get_crm():
-    """Process-wide CRM client (fake in MOCK mode)."""
+    """Process-wide CRM client (fake in MOCK mode). Custom score properties
+    are bootstrapped once per process, idempotently."""
     global _crm
     if _crm is None:
         _crm = FakeHubSpot() if config.MOCK else HubSpotClient(config.HUBSPOT_TOKEN)
+        _crm.ensure_custom_properties()
     return _crm
 
 
@@ -83,6 +85,9 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                 "linkedinbio": enrichment.person_linkedin,
                 "hs_lead_status": "NEW",
                 "website": lead.website,
+                "icp_score": score,
+                "icp_reasons": "\n".join(reasons),
+                "enrichment_source": enrichment.source,
             },
         )
         if company_id:

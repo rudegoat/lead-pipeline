@@ -92,6 +92,32 @@ class HubSpotClient:
             raise
         return resp.json() if resp.content else {}
 
+    # -- custom properties ---------------------------------------------------
+    CUSTOM_PROPERTIES = [
+        {"name": "icp_score", "label": "ICP Score", "type": "number",
+         "fieldType": "number"},
+        {"name": "icp_reasons", "label": "ICP Score Reasons", "type": "string",
+         "fieldType": "textarea"},
+        {"name": "enrichment_source", "label": "Enrichment Source",
+         "type": "string", "fieldType": "text"},
+    ]
+
+    def ensure_custom_properties(self) -> None:
+        """Idempotent bootstrap: create the lead_pipeline property group and
+        score properties on contacts if missing. 409 (already exists) is fine."""
+        for path, body in [
+            ("/crm/v3/properties/contacts/groups",
+             {"name": "lead_pipeline", "label": "Lead Pipeline"}),
+            *[("/crm/v3/properties/contacts", {**p, "groupName": "lead_pipeline"})
+              for p in self.CUSTOM_PROPERTIES],
+        ]:
+            try:
+                self._request("POST", path, json=body)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 409:
+                    raise
+        log.info("custom properties ensured")
+
     # -- contacts -----------------------------------------------------------
     def find_contact_by_email(self, email: str) -> str | None:
         data = self._request(
@@ -187,12 +213,16 @@ class FakeHubSpot:
     """In-memory drop-in for MOCK mode and tests. Same interface, no network."""
 
     def __init__(self, owners: list[str] | None = None):
+        self.custom_properties_ensured = False
         self.contacts: dict[str, dict] = {}   # id -> {email, properties}
         self.companies: dict[str, dict] = {}  # id -> {domain, name, properties}
         self.associations: list[tuple[str, str]] = []
         self.owner_assignments: dict[str, str] = {}
         self.owners = owners or ["alex@example-team.com", "sam@example-team.com"]
         self._ids = itertools.count(1)
+
+    def ensure_custom_properties(self) -> None:
+        self.custom_properties_ensured = True
 
     def find_contact_by_email(self, email: str) -> str | None:
         for cid, c in self.contacts.items():
