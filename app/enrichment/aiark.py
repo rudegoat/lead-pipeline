@@ -51,8 +51,8 @@ class AIArkProvider(EnrichmentProvider):
         return bool(self.api_key)
 
     @retry(retry=retry_if_exception(_is_rate_limit),
-           wait=wait_exponential(multiplier=5, max=45),
-           stop=stop_after_attempt(3), reraise=True)
+           wait=wait_exponential(multiplier=10, max=90),
+           stop=stop_after_attempt(4), reraise=True)
     def _post_once(self, path: str, body: dict) -> httpx.Response:
         resp = httpx.post(
             f"{self.base_url}{path}",
@@ -87,14 +87,15 @@ class AIArkProvider(EnrichmentProvider):
             except ProviderError:
                 person = {}  # person lookup is best-effort; company data still valuable
 
-        company: dict = {}
-        if not (person.get("industry") and person.get("employee_count")):
-            company = self._parse_company(
-                self._post("/v1/companies", {
-                    "account": {"domain": {"any": {"include": [domain]}}},
-                    "page": 0,
-                    "size": 1,
-                }))
+        # Always fetch company facts (city, founded, description, phone...)
+        # -- the search call is ~0.1 credits and person lookups never carry
+        # the full firmographic set.
+        company = self._parse_company(
+            self._post("/v1/companies", {
+                "account": {"domain": {"any": {"include": [domain]}}},
+                "page": 0,
+                "size": 1,
+            }))
 
         merged = {**company, **{k: v for k, v in person.items() if v}}
         if not merged:

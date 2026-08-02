@@ -46,6 +46,8 @@ class ProspeoProvider(EnrichmentProvider):
             )
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
+            if "NO_MATCH" in exc.response.text:
+                return {}  # Prospeo reports "no match" as a 400 -- normal outcome
             raise ProviderError(f"{exc} | body: {exc.response.text[:200]}") from exc
         except httpx.HTTPError as exc:
             raise ProviderError(str(exc)) from exc

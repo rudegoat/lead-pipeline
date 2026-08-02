@@ -77,6 +77,7 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                 "firstname": lead.first_name,
                 "lastname": lead.last_name,
                 "jobtitle": enrichment.job_title,
+                "company": company_name,
                 "hs_lead_status": "NEW",
                 "website": lead.website,
             },
