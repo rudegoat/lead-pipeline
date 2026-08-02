@@ -1,0 +1,9 @@
+[project]
+name = "lead-pipeline"
+version = "1.0.0"
+description = "Inbound lead automation: enrichment waterfall, ICP scoring, dedupe, idempotent CRM upserts, routing, Slack alerts"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
