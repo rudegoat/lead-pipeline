@@ -33,5 +33,5 @@ def put(domain: str, enrichment: Enrichment) -> None:
         return
     cache = _load()
     cache[domain] = enrichment.model_dump()
-    config.STATE_DIR.mkdir(exist_ok=True)
+    config.STATE_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(json.dumps(cache, indent=2), encoding="utf-8")

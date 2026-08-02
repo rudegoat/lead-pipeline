@@ -1,7 +1,7 @@
 """FastAPI entrypoint: webhook receiver + health check + demo form."""
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 
 from app import config
@@ -20,7 +20,10 @@ def health() -> dict:
 
 
 @app.post("/webhook/lead")
-def webhook_lead(lead: LeadPayload) -> PipelineResult:
+def webhook_lead(lead: LeadPayload,
+                 x_webhook_secret: str = Header(default="")) -> PipelineResult:
+    if config.WEBHOOK_SECRET and x_webhook_secret != config.WEBHOOK_SECRET:
+        raise HTTPException(status_code=401, detail="invalid webhook secret")
     return process_lead(lead)
 
 
@@ -47,8 +50,10 @@ DEMO_FORM = """<!doctype html>
 document.getElementById('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const body = Object.fromEntries(new FormData(e.target));
+  const key = new URLSearchParams(location.search).get('key') || '';
   const res = await fetch('/webhook/lead', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    headers:{'Content-Type':'application/json', 'X-Webhook-Secret': key},
+    body: JSON.stringify(body)});
   document.getElementById('out').textContent = JSON.stringify(await res.json(), null, 2);
 });
 </script></body></html>"""

@@ -7,9 +7,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 ROOT = Path(__file__).resolve().parent.parent
-STATE_DIR = ROOT / ".state"
+# On serverless (Vercel) the repo dir is read-only: point these at /tmp via env.
+STATE_DIR = Path(os.getenv("STATE_DIR", ROOT / ".state"))
 FIXTURES_DIR = ROOT / "fixtures"
-DEAD_LETTER_PATH = ROOT / "dead_letter.jsonl"
+DEAD_LETTER_PATH = Path(os.getenv("DEAD_LETTER_PATH", ROOT / "dead_letter.jsonl"))
 
 
 def _flag(name: str, default: str = "false") -> bool:
@@ -24,6 +25,9 @@ AIARK_API_KEY = os.getenv("AIARK_API_KEY", "")
 AIARK_BASE_URL = os.getenv("AIARK_BASE_URL", "")
 AIARK_PERSON_LOOKUP = _flag("AIARK_PERSON_LOOKUP", "true")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
+# When set, POST /webhook/lead requires this value in the X-Webhook-Secret
+# header -- protects the deployed instance's vendor credits from strangers.
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
 HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com")
 PROSPEO_BASE_URL = os.getenv("PROSPEO_BASE_URL", "https://api.prospeo.io")

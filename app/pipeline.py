@@ -40,6 +40,7 @@ def dead_letter(payload: dict, error: str) -> None:
         "error": error,
         "payload": payload,
     }
+    config.DEAD_LETTER_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(config.DEAD_LETTER_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
     log.error("dead-lettered lead %s: %s", payload.get("email"), error)

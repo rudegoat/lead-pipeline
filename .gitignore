@@ -18,3 +18,5 @@ dead_letter.jsonl
 Thumbs.db
 .idea/
 .vscode/
+
+.vercel

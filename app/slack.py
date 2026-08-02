@@ -49,7 +49,7 @@ def send_lead_alert(lead, score: int, reasons: list[str], owner: str,
         "blocks": _blocks(lead, score, reasons, owner, contact_id, enrichment_source),
     }
     if config.MOCK or not config.SLACK_WEBHOOK_URL:
-        config.STATE_DIR.mkdir(exist_ok=True)
+        config.STATE_DIR.mkdir(parents=True, exist_ok=True)
         entry = {"ts": datetime.now(timezone.utc).isoformat(),
                  "text": payload["text"]}
         with open(config.STATE_DIR / "slack_log.jsonl", "a", encoding="utf-8") as f:

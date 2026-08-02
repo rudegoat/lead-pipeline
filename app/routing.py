@@ -20,6 +20,6 @@ class RoundRobin:
             except (json.JSONDecodeError, KeyError):
                 index = 0
         owner = owners[index % len(owners)]
-        self.state_path.parent.mkdir(exist_ok=True)
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
         self.state_path.write_text(json.dumps({"index": (index + 1) % len(owners)}))
         return owner
