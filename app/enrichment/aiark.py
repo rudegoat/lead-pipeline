@@ -58,7 +58,11 @@ class AIArkProvider(EnrichmentProvider):
             employee_count = int(staff.get("total")) if staff.get("total") is not None else None
         except (TypeError, ValueError):
             employee_count = None
-        technologies = company.get("technologies") or []
+        technologies = [
+            t.get("name", "") if isinstance(t, dict) else str(t)
+            for t in (company.get("technologies") or [])
+        ]
+        technologies = [t for t in technologies if t]
         return Enrichment(
             source=self.name,
             company_name=summary.get("name", "") or "",

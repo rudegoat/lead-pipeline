@@ -37,3 +37,12 @@ def test_mid_title_scores_less_than_senior_title():
     s_score, _ = score_lead(_lead(), senior)
     m_score, _ = score_lead(_lead(), mid)
     assert s_score > m_score
+
+
+def test_industry_maps_to_hubspot_enum_or_drops():
+    from app.hubspot_client import to_hubspot_industry
+    assert to_hubspot_industry("Artificial Intelligence (AI)") == "COMPUTER_SOFTWARE"
+    assert to_hubspot_industry("SaaS") == "COMPUTER_SOFTWARE"
+    assert to_hubspot_industry("E-commerce") == "RETAIL"
+    assert to_hubspot_industry("Underwater Basket Weaving") == ""
+    assert to_hubspot_industry("") == ""

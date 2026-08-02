@@ -27,6 +27,39 @@ log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
+# HubSpot's default company `industry` property is an enumeration -- free-text
+# vendor industries 400 on write. Map the common ones; unmapped industries are
+# dropped from the CRM property (the raw value still drives scoring).
+INDUSTRY_ENUM_MAP = {
+    "software": "COMPUTER_SOFTWARE",
+    "saas": "COMPUTER_SOFTWARE",
+    "artificial intelligence": "COMPUTER_SOFTWARE",
+    "technology": "INFORMATION_TECHNOLOGY_AND_SERVICES",
+    "information technology": "INFORMATION_TECHNOLOGY_AND_SERVICES",
+    "internet": "INTERNET",
+    "e-commerce": "RETAIL",
+    "ecommerce": "RETAIL",
+    "retail": "RETAIL",
+    "fintech": "FINANCIAL_SERVICES",
+    "financial": "FINANCIAL_SERVICES",
+    "banking": "BANKING",
+    "logistics": "LOGISTICS_AND_SUPPLY_CHAIN",
+    "transportation": "LOGISTICS_AND_SUPPLY_CHAIN",
+    "marketing": "MARKETING_AND_ADVERTISING",
+    "healthcare": "HOSPITAL_HEALTH_CARE",
+    "biotechnology": "BIOTECHNOLOGY",
+}
+
+
+def to_hubspot_industry(raw: str) -> str:
+    lowered = raw.lower()
+    for keyword, enum_value in INDUSTRY_ENUM_MAP.items():
+        if keyword in lowered:
+            return enum_value
+    if raw:
+        log.info("industry %r has no HubSpot enum mapping; dropping property", raw)
+    return ""
+
 
 def _is_retryable(exc: BaseException) -> bool:
     return (
@@ -51,7 +84,12 @@ class HubSpotClient:
     )
     def _request(self, method: str, path: str, **kwargs) -> dict:
         resp = self._client.request(method, path, **kwargs)
-        resp.raise_for_status()
+        try:
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            # surface HubSpot's validation detail so dead letters are actionable
+            exc.args = (f"{exc.args[0] if exc.args else exc} | body: {resp.text[:300]}",)
+            raise
         return resp.json() if resp.content else {}
 
     # -- contacts -----------------------------------------------------------
