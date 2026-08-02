@@ -1,13 +1,16 @@
-"""Enrichment waterfall: try providers in order, first success wins.
+"""Enrichment waterfall: cache -> providers in cost order -> unenriched.
 
-Provider order: Prospeo -> AI-Ark -> domain scrape. Providers that are not
-configured (missing key) are skipped silently; providers that error are
-logged and skipped. If everything fails the lead proceeds unenriched --
-enrichment must never block a lead from reaching the CRM.
+Provider order: AI-Ark (search calls are credit-cheap) -> Prospeo (1 credit
+per domain search) -> domain scrape (free). Unconfigured providers are
+skipped; failing providers fall through. Successful results are cached by
+domain so retries and demo retakes never re-spend credits. If everything
+fails the lead proceeds unenriched -- enrichment must never block a lead.
 """
 import logging
 
 from app import config
+from app.enrichment import cache
+from app.dedupe import company_domain
 from app.enrichment.aiark import AIArkProvider
 from app.enrichment.base import EnrichmentProvider, ProviderError
 from app.enrichment.domain_scrape import DomainScrapeProvider
@@ -22,14 +25,22 @@ def build_waterfall() -> list[EnrichmentProvider]:
     if config.MOCK:
         return [MockProvider()]
     providers: list[EnrichmentProvider] = [
-        ProspeoProvider(config.PROSPEO_API_KEY, config.PROSPEO_BASE_URL),
         AIArkProvider(config.AIARK_API_KEY, config.AIARK_BASE_URL),
+        ProspeoProvider(config.PROSPEO_API_KEY, config.PROSPEO_BASE_URL),
         DomainScrapeProvider(),
     ]
     return [p for p in providers if p.configured]
 
 
 def enrich_lead(lead: LeadPayload, providers: list[EnrichmentProvider] | None = None) -> Enrichment:
+    domain = company_domain(lead.email, lead.website)
+
+    if not config.MOCK:
+        cached = cache.get(domain)
+        if cached is not None:
+            log.info("enrichment cache hit for %s", domain)
+            return cached
+
     for provider in providers if providers is not None else build_waterfall():
         try:
             result = provider.enrich(lead)
@@ -38,6 +49,8 @@ def enrich_lead(lead: LeadPayload, providers: list[EnrichmentProvider] | None = 
             continue
         if result is not None:
             log.info("enriched %s via %s", lead.email, provider.name)
+            if not config.MOCK:
+                cache.put(domain, result)
             return result
     log.info("no enrichment available for %s", lead.email)
     return Enrichment(source="none")

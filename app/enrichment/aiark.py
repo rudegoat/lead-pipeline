@@ -1,12 +1,9 @@
 """AI-Ark enrichment adapter.
 
-AI-Ark's endpoint layout is configured via env (AIARK_BASE_URL) so the
-adapter can be wired to their current API docs without a code change.
-While AIARK_BASE_URL is unset the provider reports itself unconfigured and
-the waterfall skips it.
-
-TODO: confirm request/response shape against AI-Ark's API docs and tighten
-_parse accordingly.
+Uses the Company Search API (docs.ai-ark.com): POST /v1/companies filtered
+by domain, X-TOKEN auth. Search calls don't consume email-export credits,
+which makes this the cheapest paid provider in the waterfall -- it runs
+before Prospeo on purpose.
 """
 import httpx
 
@@ -21,11 +18,11 @@ class AIArkProvider(EnrichmentProvider):
 
     def __init__(self, api_key: str, base_url: str):
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = (base_url or "https://api.ai-ark.com/api/developer-portal").rstrip("/")
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key and self.base_url)
+        return bool(self.api_key)
 
     def enrich(self, lead: LeadPayload) -> Enrichment | None:
         domain = company_domain(lead.email, lead.website)
@@ -33,9 +30,14 @@ class AIArkProvider(EnrichmentProvider):
             return None
         try:
             resp = httpx.post(
-                f"{self.base_url}/enrich",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json={"email": lead.email, "domain": domain},
+                f"{self.base_url}/v1/companies",
+                headers={"X-TOKEN": self.api_key,
+                         "Content-Type": "application/json"},
+                json={
+                    "account": {"domain": {"any": {"include": [domain]}}},
+                    "page": 0,
+                    "size": 1,
+                },
                 timeout=config.HTTP_TIMEOUT,
             )
             resp.raise_for_status()
@@ -44,21 +46,24 @@ class AIArkProvider(EnrichmentProvider):
         return self._parse(resp.json())
 
     def _parse(self, data: dict) -> Enrichment | None:
-        person = data.get("person") or {}
-        org = data.get("company") or data.get("organization") or {}
-        if not person and not org:
+        results = data.get("companies") or data.get("results") or data.get("content") or []
+        if isinstance(results, dict):
+            results = results.get("content", [])
+        if not results:
             return None
-        raw_count = org.get("employee_count") or org.get("size")
+        company = results[0]
+        summary = company.get("summary") or {}
+        staff = summary.get("staff") or {}
         try:
-            employee_count = int(raw_count) if raw_count is not None else None
+            employee_count = int(staff.get("total")) if staff.get("total") is not None else None
         except (TypeError, ValueError):
             employee_count = None
+        technologies = company.get("technologies") or []
         return Enrichment(
             source=self.name,
-            job_title=person.get("title", "") or "",
-            seniority=person.get("seniority", "") or "",
-            company_name=org.get("name", "") or "",
-            industry=org.get("industry", "") or "",
+            company_name=summary.get("name", "") or "",
+            industry=summary.get("industry", "") or "",
             employee_count=employee_count,
-            company_description=org.get("description", "") or "",
+            company_description=(summary.get("description", "") or "")[:500],
+            tech_keywords=[str(t).lower() for t in technologies[:10]],
         )
