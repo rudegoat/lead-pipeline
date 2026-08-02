@@ -1,0 +1,28 @@
+name: post-deploy-smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 7 * * 1-5"   # weekday warm-up: also defeats cold starts before demos
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Health check the deployed service
+        env:
+          URL: ${{ vars.DEPLOY_URL }}
+        run: |
+          if [ -z "$URL" ]; then echo "DEPLOY_URL repo variable not set"; exit 1; fi
+          code=$(curl -s -o /tmp/body -w "%{http_code}" --max-time 45 "$URL/health")
+          echo "GET $URL/health -> $code"
+          cat /tmp/body; echo
+          test "$code" = "200"
+      - name: Alert Slack on failure
+        if: failure() && env.SLACK != ''
+        env:
+          SLACK: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          curl -s -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\":\":rotating_light: ${{ github.repository }} health check FAILED — ${{ vars.DEPLOY_URL }}/health\"}" \
+            "$SLACK"

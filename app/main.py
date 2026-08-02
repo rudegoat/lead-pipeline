@@ -1,12 +1,13 @@
 """FastAPI entrypoint: webhook receiver + health check + demo form."""
 import logging
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from app import config
 from app.models import LeadPayload, PipelineResult
 from app.pipeline import process_lead
+from app.ratelimit import RateLimited, check, client_id_from
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -20,10 +21,15 @@ def health() -> dict:
 
 
 @app.post("/webhook/lead")
-def webhook_lead(lead: LeadPayload,
+def webhook_lead(lead: LeadPayload, request: Request,
                  x_webhook_secret: str = Header(default="")) -> PipelineResult:
     if config.WEBHOOK_SECRET and x_webhook_secret != config.WEBHOOK_SECRET:
         raise HTTPException(status_code=401, detail="invalid webhook secret")
+    try:
+        check(client_id_from(request))   # enrichment credits are real money
+    except RateLimited as limited:
+        raise HTTPException(status_code=429, detail=str(limited),
+                            headers={"Retry-After": str(limited.retry_after)})
     return process_lead(lead)
 
 
