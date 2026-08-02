@@ -86,7 +86,7 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                 "hs_lead_status": "NEW",
                 "website": lead.website,
                 "icp_score": score,
-                "icp_reasons": "\n".join(reasons),
+                "icp_reasons": "\n".join(f"• {r}" for r in reasons),
                 "enrichment_source": enrichment.source,
             },
         )
