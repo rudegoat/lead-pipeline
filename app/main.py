@@ -28,33 +28,90 @@ def webhook_lead(lead: LeadPayload,
 
 
 DEMO_FORM = """<!doctype html>
-<html><head><title>lead-pipeline demo</title>
+<html><head><title>Inbound Lead Pipeline — live demo</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
- body{font-family:system-ui;max-width:420px;margin:3rem auto;padding:0 1rem}
- input,textarea{width:100%;padding:.5rem;margin:.25rem 0 .75rem;box-sizing:border-box}
- button{padding:.6rem 1.2rem;cursor:pointer}
- pre{background:#f4f4f4;padding:1rem;overflow-x:auto}
+ :root{--ink:#16232e;--mut:#5c6b78;--line:#dde4ea;--brand:#1f4e5f;--ok:#1a7f4e;--bad:#b3392e}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,-apple-system,sans-serif;background:#f2f5f7;color:var(--ink);
+      margin:0;padding:2.5rem 1rem;display:flex;flex-direction:column;align-items:center;gap:1.25rem}
+ .card{background:#fff;border:1px solid var(--line);border-radius:12px;
+       box-shadow:0 2px 10px rgba(22,35,46,.06);padding:1.75rem;width:100%;max-width:480px}
+ h1{font-size:1.25rem;margin:0 0 .25rem}
+ .sub{color:var(--mut);font-size:.85rem;margin:0 0 1.25rem}
+ label{display:block;font-size:.78rem;font-weight:600;color:var(--mut);
+       text-transform:uppercase;letter-spacing:.04em;margin:.9rem 0 .25rem}
+ input,textarea{width:100%;padding:.6rem .7rem;border:1px solid var(--line);
+       border-radius:8px;font:inherit}
+ input:focus,textarea:focus{outline:2px solid var(--brand);border-color:var(--brand)}
+ button{margin-top:1.25rem;width:100%;padding:.75rem;border:0;border-radius:8px;
+       background:var(--brand);color:#fff;font:inherit;font-weight:600;cursor:pointer}
+ button:disabled{opacity:.6;cursor:wait}
+ #result{display:none}
+ .score{font-size:2.6rem;font-weight:700;line-height:1}
+ .score small{font-size:1rem;color:var(--mut);font-weight:400}
+ .meta{color:var(--mut);font-size:.85rem;margin:.5rem 0 1rem}
+ .pill{display:inline-block;padding:.15rem .6rem;border-radius:99px;font-size:.75rem;
+       font-weight:600;margin-right:.4rem}
+ .pill.ok{background:#e7f5ed;color:var(--ok)} .pill.info{background:#eaf1f4;color:var(--brand)}
+ ul{margin:.5rem 0 0;padding-left:1.1rem}
+ li{margin:.35rem 0;font-size:.9rem}
+ .err{color:var(--bad);font-weight:600}
+ .hint{color:var(--mut);font-size:.8rem;margin-top:.75rem}
 </style></head><body>
-<h2>lead-pipeline demo form</h2>
-<form id="f">
- <input name="email" placeholder="work email" required>
- <input name="first_name" placeholder="first name" required>
- <input name="last_name" placeholder="last name">
- <input name="company" placeholder="company">
- <input name="website" placeholder="website">
- <textarea name="message" placeholder="message"></textarea>
- <button>Submit lead</button>
-</form>
-<pre id="out">result appears here</pre>
+<div class="card">
+ <h1>Inbound Lead Pipeline</h1>
+ <p class="sub">This form stands in for any website's "request a demo" form.
+ Submissions are enriched, scored, deduplicated, routed, and written to the CRM in real time.</p>
+ <form id="f">
+  <label>Work email</label><input name="email" required placeholder="jane@acme.com">
+  <label>First name</label><input name="first_name" required placeholder="Jane">
+  <label>Last name</label><input name="last_name" placeholder="Doe">
+  <label>Company</label><input name="company" placeholder="Acme Inc.">
+  <label>Website</label><input name="website" placeholder="https://acme.com">
+  <label>Message</label><textarea name="message" rows="3"
+    placeholder="We're comparing vendors and would like a demo..."></textarea>
+  <button id="btn">Submit lead</button>
+ </form>
+</div>
+<div class="card" id="result"></div>
 <script>
-document.getElementById('f').addEventListener('submit', async (e) => {
+const form = document.getElementById('f'), btn = document.getElementById('btn'),
+      out = document.getElementById('result');
+form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const body = Object.fromEntries(new FormData(e.target));
-  const key = new URLSearchParams(location.search).get('key') || '';
-  const res = await fetch('/webhook/lead', {method:'POST',
-    headers:{'Content-Type':'application/json', 'X-Webhook-Secret': key},
-    body: JSON.stringify(body)});
-  document.getElementById('out').textContent = JSON.stringify(await res.json(), null, 2);
+  btn.disabled = true; btn.textContent = 'Processing…';
+  out.style.display = 'block';
+  out.innerHTML = '<p class="meta">Enriching, scoring, syncing to CRM…</p>';
+  try {
+    const body = Object.fromEntries(new FormData(form));
+    const key = new URLSearchParams(location.search).get('key') || '';
+    const res = await fetch('/webhook/lead', {method:'POST',
+      headers:{'Content-Type':'application/json','X-Webhook-Secret':key},
+      body: JSON.stringify(body)});
+    const d = await res.json();
+    if (!res.ok) {
+      out.innerHTML = '<p class="err">' + (res.status===401
+        ? 'Access key missing or invalid — this demo instance only accepts authorized submissions.'
+        : 'Error: ' + JSON.stringify(d.detail)) + '</p>';
+    } else {
+      const reasons = (d.score_reasons||[]).map(r=>'<li>'+r+'</li>').join('');
+      out.innerHTML =
+        '<div class="score">'+d.score+'<small> /100 ICP score</small></div>'+
+        '<p class="meta">'+
+          '<span class="pill '+(d.contact_created?'ok':'info')+'">'+
+            (d.contact_created?'contact created':'existing contact updated — no duplicate')+'</span>'+
+          '<span class="pill info">enriched via '+d.enrichment_source+'</span>'+
+          (d.owner?'<span class="pill info">routed to '+d.owner+'</span>':'')+
+        '</p>'+
+        '<strong>ICP fit breakdown</strong><ul>'+ (reasons||'<li>no scoring signals</li>') +'</ul>'+
+        '<p class="hint">Now live in the CRM: contact '+d.contact_id+
+        (d.company_id?' · company '+d.company_id:'')+' — and the team was pinged in Slack.</p>';
+    }
+  } catch (err) {
+    out.innerHTML = '<p class="err">Network error: '+err+'</p>';
+  }
+  btn.disabled = false; btn.textContent = 'Submit lead';
 });
 </script></body></html>"""
 
