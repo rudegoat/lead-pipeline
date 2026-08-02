@@ -1,0 +1,30 @@
+"""Central configuration. Everything comes from environment variables (.env)."""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+ROOT = Path(__file__).resolve().parent.parent
+STATE_DIR = ROOT / ".state"
+FIXTURES_DIR = ROOT / "fixtures"
+DEAD_LETTER_PATH = ROOT / "dead_letter.jsonl"
+
+
+def _flag(name: str, default: str = "false") -> bool:
+    return os.getenv(name, default).strip().lower() in {"1", "true", "yes"}
+
+
+MOCK = _flag("MOCK")
+
+HUBSPOT_TOKEN = os.getenv("HUBSPOT_TOKEN", "")
+PROSPEO_API_KEY = os.getenv("PROSPEO_API_KEY", "")
+AIARK_API_KEY = os.getenv("AIARK_API_KEY", "")
+AIARK_BASE_URL = os.getenv("AIARK_BASE_URL", "")
+SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
+
+HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com")
+PROSPEO_BASE_URL = os.getenv("PROSPEO_BASE_URL", "https://api.prospeo.io")
+
+HTTP_TIMEOUT = float(os.getenv("HTTP_TIMEOUT", "15"))
