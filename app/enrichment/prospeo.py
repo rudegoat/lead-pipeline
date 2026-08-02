@@ -1,19 +1,28 @@
-"""Prospeo enrichment adapter.
+"""Prospeo enrichment adapter (prospeo.io/api-docs, X-KEY auth).
 
-Uses Prospeo's domain-search endpoint to pull company facts for the lead's
-domain. Response parsing is deliberately defensive (nested .get chains):
-if Prospeo changes their schema we degrade to partial/empty enrichment
-instead of crashing the pipeline.
+Uses the current v2 endpoints (the old /domain-search is deprecated):
+1. /enrich-person from the lead's email (1 credit when matched) -- returns
+   both person title and company facts in one call. Guarded against
+   wrong-person matches like the AI-Ark adapter.
+2. /enrich-company by domain (1 credit when matched) as fallback.
 
-NOTE: verify endpoint + response shape against https://prospeo.io/api docs
-for your plan; adjust _parse below if your payload differs.
+No charge when nothing matches, and re-enriching the same record within
+90 days is free -- which stacks with our local cache.
 """
 import httpx
 
 from app import config
-from app.dedupe import company_domain
+from app.dedupe import company_domain, is_same_company
 from app.enrichment.base import EnrichmentProvider, ProviderError
+from app.enrichment.tech_filter import filter_tech
 from app.models import Enrichment, LeadPayload
+
+
+def _to_int(value) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 class ProspeoProvider(EnrichmentProvider):
@@ -27,39 +36,62 @@ class ProspeoProvider(EnrichmentProvider):
     def configured(self) -> bool:
         return bool(self.api_key)
 
+    def _post(self, path: str, body: dict) -> dict:
+        try:
+            resp = httpx.post(
+                f"{self.base_url}{path}",
+                headers={"X-KEY": self.api_key, "Content-Type": "application/json"},
+                json=body,
+                timeout=config.HTTP_TIMEOUT,
+            )
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(f"{exc} | body: {exc.response.text[:200]}") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(str(exc)) from exc
+        data = resp.json()
+        if data.get("error"):
+            return {}  # no match is a normal outcome
+        return data
+
     def enrich(self, lead: LeadPayload) -> Enrichment | None:
         domain = company_domain(lead.email, lead.website)
         if not domain:
             return None
-        try:
-            resp = httpx.post(
-                f"{self.base_url}/domain-search",
-                headers={"X-KEY": self.api_key, "Content-Type": "application/json"},
-                json={"company": domain, "limit": 1},
-                timeout=config.HTTP_TIMEOUT,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise ProviderError(str(exc)) from exc
 
-        data = resp.json()
-        if data.get("error"):
-            raise ProviderError(str(data.get("message", "prospeo error flag set")))
-        return self._parse(data)
+        data = self._post("/enrich-person", {"data": {"email": lead.email}})
+        person = data.get("person") or {}
+        company = data.get("company") or {}
 
-    def _parse(self, data: dict) -> Enrichment | None:
-        org = (data.get("response") or {}).get("organization") or {}
-        if not org:
+        # Trust guard: discard a person match whose employer isn't the
+        # lead's company; fall back to straight company enrichment.
+        if lead.company and company.get("name") and not is_same_company(
+                lead.company, company["name"]):
+            person, company = {}, {}
+
+        if not company:
+            data = self._post("/enrich-company",
+                              {"data": {"company_website": domain}})
+            company = data.get("company") or {}
+
+        if not person and not company:
             return None
-        raw_size = org.get("size") or org.get("employee_count")
-        try:
-            employee_count = int(str(raw_size).split("-")[0]) if raw_size else None
-        except ValueError:
-            employee_count = None
+
+        location = company.get("location") or {}
+        technologies = [
+            t.get("name", "") if isinstance(t, dict) else str(t)
+            for t in (company.get("technology") or [])
+        ]
         return Enrichment(
             source=self.name,
-            company_name=org.get("name", "") or "",
-            industry=org.get("industry", "") or "",
-            employee_count=employee_count,
-            company_description=org.get("description", "") or "",
+            job_title=person.get("current_job_title", "") or "",
+            company_name=company.get("name", "") or "",
+            industry=company.get("industry", "") or "",
+            employee_count=_to_int(company.get("employee_count")),
+            company_description=(company.get("description", "") or "")[:500],
+            tech_keywords=filter_tech(technologies),
+            city=location.get("city", "") or "",
+            country=location.get("country", "") or "",
+            founded_year=_to_int(company.get("founded")),
+            linkedin_url=company.get("linkedin_url", "") or "",
         )

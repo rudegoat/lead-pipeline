@@ -13,14 +13,15 @@ def test_icp_fit_lead_scores_high_with_reasons():
     )
     score, reasons = score_lead(_lead(), enrichment)
     assert score == 100  # 15 email + 25 industry + 25 headcount + 20 title + 15 tech
-    assert any("target industry" in r for r in reasons)
-    assert any("senior title" in r for r in reasons)
+    assert any("Industry match" in r for r in reasons)
+    assert any("Decision-maker title" in r for r in reasons)
+    assert all("(+" in r for r in reasons)  # every reason carries its points
 
 
 def test_freemail_unenriched_lead_scores_zero():
     score, reasons = score_lead(_lead("riley@gmail.com"), Enrichment(source="none"))
     assert score == 0
-    assert any("free email" in r for r in reasons)
+    assert any("Personal email" in r for r in reasons)
 
 
 def test_out_of_band_headcount_gets_no_headcount_points():
@@ -46,3 +47,11 @@ def test_industry_maps_to_hubspot_enum_or_drops():
     assert to_hubspot_industry("E-commerce") == "RETAIL"
     assert to_hubspot_industry("Underwater Basket Weaving") == ""
     assert to_hubspot_industry("") == ""
+
+
+def test_tech_filter_drops_website_noise():
+    from app.enrichment.tech_filter import filter_tech
+    raw = ["nginx", "euro", "iphone / mobile compatible", "HubSpot",
+           "Google Analytics", "cloudflare network error logging", "Stripe"]
+    kept = filter_tech(raw)
+    assert kept == ["hubspot", "google analytics", "stripe"]

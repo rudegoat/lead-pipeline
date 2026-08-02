@@ -1,0 +1,100 @@
+"""Parser tests against captured real-world vendor response shapes."""
+from app.enrichment.aiark import AIArkProvider
+from app.enrichment.prospeo import ProspeoProvider
+from app.models import LeadPayload
+
+AIARK_REVERSE_LOOKUP = {  # shape observed live, incl. literal "None" strings
+    "profile": {"first_name": "Patrick", "last_name": "S.",
+                "full_name": "Patrick S.", "headline": "Product at Stripe",
+                "title": "Product Manager", "summary": "None"},
+    "link": {"linkedin": "https://www.linkedin.com/in/example"},
+    "industry": "Information Technology & Services",
+    "position_groups": [{
+        "company": {"name": "Stripe",
+                    "url": "https://www.linkedin.com/company/stripe",
+                    "employees": {"start": "5001", "end": "10000"}},
+    }],
+}
+
+AIARK_COMPANY_SEARCH = {
+    "content": [{
+        "summary": {"name": "Stripe", "industry": "None",
+                    "description": "Payments infrastructure.",
+                    "founded_year": "2010", "staff": {"total": "8000"}},
+        "link": {"linkedin": "https://linkedin.com/company/stripe"},
+        "contact": {"phone": {"raw": "+1 888 926 2289", "sanitized": "+18889262289"}},
+        "location": {"headquarter": {"city": "San Francisco",
+                                     "country": "United States"}},
+        "technologies": [{"name": "Stripe", "category": "payment"},
+                         {"name": "nginx", "category": "web_server"}],
+    }],
+}
+
+
+def _provider():
+    return AIArkProvider("test-key", "")
+
+
+def test_aiark_person_parse_handles_none_strings_and_position_groups():
+    lead = LeadPayload(email="p@stripe.com", first_name="P", company="Stripe Inc")
+    parsed = _provider()._parse_person(AIARK_REVERSE_LOOKUP, lead)
+    assert parsed["job_title"] == "Product Manager"
+    assert parsed["company_name"] == "Stripe"
+    assert parsed["employee_count"] == 10000
+    assert parsed["industry"] == "Information Technology & Services"
+
+
+def test_aiark_person_guard_discards_wrong_employer():
+    lead = LeadPayload(email="p@stripe.com", first_name="P",
+                       company="Quartzlane")  # lead claims a different company
+    assert _provider()._parse_person(AIARK_REVERSE_LOOKUP, lead) == {}
+
+
+def test_aiark_company_parse_cleans_phone_object_and_none_industry():
+    parsed = _provider()._parse_company(AIARK_COMPANY_SEARCH)
+    assert parsed["phone"] == "+18889262289"
+    assert parsed["industry"] == ""            # literal "None" cleaned away
+    assert parsed["employee_count"] == 8000
+    assert parsed["founded_year"] == 2010
+    assert parsed["tech_keywords"] == ["stripe"]  # nginx filtered out
+    assert parsed["city"] == "San Francisco"
+
+
+def test_prospeo_parses_person_and_company(monkeypatch):
+    provider = ProspeoProvider("test-key", "https://api.prospeo.io")
+    responses = {"/enrich-person": {
+        "error": False,
+        "person": {"current_job_title": "VP Marketing"},
+        "company": {"name": "Quartzlane", "industry": "E-commerce",
+                    "employee_count": 85, "founded": 2021,
+                    "description": "D2C brand.",
+                    "location": {"city": "Portland", "country": "United States"},
+                    "technology": [{"name": "Shopify"}, {"name": "euro"}],
+                    "linkedin_url": "https://linkedin.com/company/quartzlane"},
+    }}
+    monkeypatch.setattr(provider, "_post", lambda path, body: responses.get(path, {}))
+    lead = LeadPayload(email="j@quartzlane.com", first_name="J", company="Quartzlane")
+    result = provider.enrich(lead)
+    assert result.job_title == "VP Marketing"
+    assert result.employee_count == 85
+    assert result.founded_year == 2021
+    assert result.tech_keywords == ["shopify"]
+
+
+def test_prospeo_falls_back_to_company_when_person_mismatches(monkeypatch):
+    provider = ProspeoProvider("test-key", "https://api.prospeo.io")
+    calls = []
+
+    def fake_post(path, body):
+        calls.append(path)
+        if path == "/enrich-person":
+            return {"person": {"current_job_title": "CFO"},
+                    "company": {"name": "Totally Different Corp"}}
+        return {"company": {"name": "Quartzlane", "industry": "E-commerce"}}
+
+    monkeypatch.setattr(provider, "_post", fake_post)
+    lead = LeadPayload(email="j@quartzlane.com", first_name="J", company="Quartzlane")
+    result = provider.enrich(lead)
+    assert calls == ["/enrich-person", "/enrich-company"]
+    assert result.job_title == ""              # mistrusted person data dropped
+    assert result.company_name == "Quartzlane"

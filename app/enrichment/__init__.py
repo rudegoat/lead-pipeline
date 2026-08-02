@@ -47,6 +47,9 @@ def enrich_lead(lead: LeadPayload, providers: list[EnrichmentProvider] | None = 
         except ProviderError as exc:
             log.warning("provider %s failed: %s", provider.name, exc)
             continue
+        except Exception:  # noqa: BLE001 -- schema drift must never block a lead
+            log.exception("provider %s raised unexpectedly, skipping", provider.name)
+            continue
         if result is not None:
             log.info("enriched %s via %s", lead.email, provider.name)
             if not config.MOCK:

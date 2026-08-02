@@ -6,7 +6,11 @@
     "industry": "SaaS",
     "employee_count": 240,
     "company_description": "BrightLoop is a fictional customer-journey analytics platform for B2B teams.",
-    "tech_keywords": ["hubspot", "segment"]
+    "tech_keywords": ["hubspot", "segment"],
+    "city": "Austin",
+    "country": "United States",
+    "founded_year": 2019,
+    "linkedin_url": "https://linkedin.com/company/brightloop-fictional"
   },
   "quartzlane.com": {
     "job_title": "Marketing Manager",
@@ -15,7 +19,10 @@
     "industry": "E-commerce",
     "employee_count": 85,
     "company_description": "Quartzlane is a fictional D2C home-goods brand.",
-    "tech_keywords": ["shopify", "klaviyo"]
+    "tech_keywords": ["shopify", "klaviyo"],
+    "city": "Portland",
+    "country": "United States",
+    "founded_year": 2021
   },
   "fernworks.dev": {
     "job_title": "Founding Engineer",
@@ -24,7 +31,10 @@
     "industry": "Software",
     "employee_count": 12,
     "company_description": "Fernworks is a fictional dev-tools startup.",
-    "tech_keywords": ["stripe"]
+    "tech_keywords": ["stripe"],
+    "city": "Berlin",
+    "country": "Germany",
+    "founded_year": 2024
   },
   "hollowaylogistics.com": {
     "job_title": "Operations Coordinator",
@@ -33,6 +43,9 @@
     "industry": "Transportation",
     "employee_count": 3200,
     "company_description": "Holloway Logistics is a fictional freight and warehousing operator.",
-    "tech_keywords": []
+    "tech_keywords": [],
+    "city": "Rotterdam",
+    "country": "Netherlands",
+    "founded_year": 1987
   }
 }

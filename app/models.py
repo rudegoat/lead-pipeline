@@ -23,6 +23,11 @@ class Enrichment(BaseModel):
     employee_count: int | None = None
     company_description: str = ""
     tech_keywords: list[str] = []
+    city: str = ""
+    country: str = ""
+    founded_year: int | None = None
+    linkedin_url: str = ""
+    phone: str = ""
 
 
 class PipelineResult(BaseModel):

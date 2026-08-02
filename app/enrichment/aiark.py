@@ -1,16 +1,42 @@
-"""AI-Ark enrichment adapter.
+"""AI-Ark enrichment adapter (docs.ai-ark.com, X-TOKEN auth).
 
-Uses the Company Search API (docs.ai-ark.com): POST /v1/companies filtered
-by domain, X-TOKEN auth. Search calls don't consume email-export credits,
-which makes this the cheapest paid provider in the waterfall -- it runs
-before Prospeo on purpose.
+Two endpoints, tried in order:
+1. Reverse People Lookup (~0.5 credits when matched) -- person title plus
+   their current employer, from the lead's email. Guarded: if the matched
+   person's employer doesn't fuzzy-match the lead's stated company, the
+   person data is discarded (email->person matching is fallible).
+2. Company Search by domain (~0.1 credits) -- fills company fields the
+   person lookup missed.
+
+Quirks handled: empty fields arrive as the literal string "None"; phone is
+an object; free-tier rate limits trip fast (429 -> exponential backoff);
+person data lives under profile/position_groups.
 """
 import httpx
+from tenacity import (retry, retry_if_exception, stop_after_attempt,
+                      wait_exponential)
 
 from app import config
-from app.dedupe import company_domain
+from app.dedupe import company_domain, is_same_company
 from app.enrichment.base import EnrichmentProvider, ProviderError
+from app.enrichment.tech_filter import filter_tech
 from app.models import Enrichment, LeadPayload
+
+
+def _clean(value) -> str:
+    return "" if value is None or value == "None" else str(value)
+
+
+def _to_int(value) -> int | None:
+    try:
+        return int(value) if value not in (None, "None", "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    return (isinstance(exc, httpx.HTTPStatusError)
+            and exc.response.status_code == 429)
 
 
 class AIArkProvider(EnrichmentProvider):
@@ -24,50 +50,109 @@ class AIArkProvider(EnrichmentProvider):
     def configured(self) -> bool:
         return bool(self.api_key)
 
+    @retry(retry=retry_if_exception(_is_rate_limit),
+           wait=wait_exponential(multiplier=5, max=45),
+           stop=stop_after_attempt(3), reraise=True)
+    def _post_once(self, path: str, body: dict) -> httpx.Response:
+        resp = httpx.post(
+            f"{self.base_url}{path}",
+            headers={"X-TOKEN": self.api_key, "Content-Type": "application/json"},
+            json=body,
+            timeout=config.HTTP_TIMEOUT,
+        )
+        resp.raise_for_status()
+        return resp
+
+    def _post(self, path: str, body: dict) -> dict:
+        try:
+            return self._post_once(path, body).json()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return {}  # no match is a normal outcome, not a failure
+            raise ProviderError(f"{exc} | body: {exc.response.text[:200]}") from exc
+        except httpx.HTTPError as exc:
+            raise ProviderError(str(exc)) from exc
+
     def enrich(self, lead: LeadPayload) -> Enrichment | None:
         domain = company_domain(lead.email, lead.website)
         if not domain:
             return None
-        try:
-            resp = httpx.post(
-                f"{self.base_url}/v1/companies",
-                headers={"X-TOKEN": self.api_key,
-                         "Content-Type": "application/json"},
-                json={
+
+        person: dict = {}
+        if config.AIARK_PERSON_LOOKUP:
+            try:
+                person = self._parse_person(
+                    self._post("/v1/people/reverse-lookup", {"search": lead.email}),
+                    lead)
+            except ProviderError:
+                person = {}  # person lookup is best-effort; company data still valuable
+
+        company: dict = {}
+        if not (person.get("industry") and person.get("employee_count")):
+            company = self._parse_company(
+                self._post("/v1/companies", {
                     "account": {"domain": {"any": {"include": [domain]}}},
                     "page": 0,
                     "size": 1,
-                },
-                timeout=config.HTTP_TIMEOUT,
-            )
-            resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise ProviderError(str(exc)) from exc
-        return self._parse(resp.json())
+                }))
 
-    def _parse(self, data: dict) -> Enrichment | None:
+        merged = {**company, **{k: v for k, v in person.items() if v}}
+        if not merged:
+            return None
+        return Enrichment(source=self.name, **merged)
+
+    # -- parsers -------------------------------------------------------------
+    def _parse_person(self, data: dict, lead: LeadPayload) -> dict:
+        profile = data.get("profile") or {}
+        title = _clean(profile.get("title")) or _clean(profile.get("headline"))
+        if not title:
+            return {}
+
+        groups = data.get("position_groups") or []
+        org = (groups[0].get("company") if groups else {}) or {}
+        org_name = _clean(org.get("name"))
+
+        # Trust guard: email->person matching is fallible. If the matched
+        # person's employer clearly isn't the lead's company, discard.
+        if lead.company and org_name and not is_same_company(lead.company, org_name):
+            return {}
+
+        employees = org.get("employees") or {}
+        return {
+            "job_title": title,
+            "company_name": org_name,
+            "industry": _clean(data.get("industry")),
+            "employee_count": _to_int(employees.get("end")) or _to_int(employees.get("start")),
+            "linkedin_url": _clean(org.get("url")),
+        }
+
+    def _parse_company(self, data: dict) -> dict:
         results = data.get("companies") or data.get("results") or data.get("content") or []
         if isinstance(results, dict):
             results = results.get("content", [])
         if not results:
-            return None
+            return {}
         company = results[0]
         summary = company.get("summary") or {}
-        staff = summary.get("staff") or {}
-        try:
-            employee_count = int(staff.get("total")) if staff.get("total") is not None else None
-        except (TypeError, ValueError):
-            employee_count = None
+        link = company.get("link") or {}
+        contact = company.get("contact") or {}
+        headquarter = (company.get("location") or {}).get("headquarter") or {}
+        phone = contact.get("phone", "")
+        if isinstance(phone, dict):  # ships as {"raw": ..., "sanitized": ...}
+            phone = phone.get("sanitized") or phone.get("raw") or ""
         technologies = [
             t.get("name", "") if isinstance(t, dict) else str(t)
             for t in (company.get("technologies") or [])
         ]
-        technologies = [t for t in technologies if t]
-        return Enrichment(
-            source=self.name,
-            company_name=summary.get("name", "") or "",
-            industry=summary.get("industry", "") or "",
-            employee_count=employee_count,
-            company_description=(summary.get("description", "") or "")[:500],
-            tech_keywords=[str(t).lower() for t in technologies[:10]],
-        )
+        return {
+            "company_name": _clean(summary.get("name")),
+            "industry": _clean(summary.get("industry")),
+            "employee_count": _to_int((summary.get("staff") or {}).get("total")),
+            "company_description": _clean(summary.get("description"))[:500],
+            "tech_keywords": filter_tech(technologies),
+            "city": _clean(headquarter.get("city")),
+            "country": _clean(headquarter.get("country")),
+            "founded_year": _to_int(summary.get("founded_year")),
+            "linkedin_url": _clean(link.get("linkedin")),
+            "phone": _clean(phone),
+        }

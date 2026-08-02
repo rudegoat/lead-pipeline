@@ -22,6 +22,7 @@ HUBSPOT_TOKEN = os.getenv("HUBSPOT_TOKEN", "")
 PROSPEO_API_KEY = os.getenv("PROSPEO_API_KEY", "")
 AIARK_API_KEY = os.getenv("AIARK_API_KEY", "")
 AIARK_BASE_URL = os.getenv("AIARK_BASE_URL", "")
+AIARK_PERSON_LOOKUP = _flag("AIARK_PERSON_LOOKUP", "true")
 SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 
 HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com")

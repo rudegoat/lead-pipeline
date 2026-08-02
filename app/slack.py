@@ -22,18 +22,20 @@ def _fallback_text(lead, score: int, owner: str) -> str:
 def _blocks(lead, score: int, reasons: list[str], owner: str,
             contact_id: str, enrichment_source: str) -> list[dict]:
     name = f"{lead.first_name} {lead.last_name}".strip()
-    reason_lines = "\n".join(f"• {r}" for r in reasons[:6]) or "• no scoring signals"
+    detail_lines = "\n\n".join([
+        f"*Company:*  {lead.company or 'unknown'}",
+        f"*Email:*  {lead.email}",
+        f"*Owner:*  {owner or 'unassigned'}",
+        f"*Data source:*  {enrichment_source}",
+    ])
+    reason_lines = "\n\n".join(f"•  {r}" for r in reasons[:6]) or "•  no scoring signals"
     return [
         {"type": "header",
          "text": {"type": "plain_text", "text": f"🚨 New lead: {name} — {score}/100"}},
-        {"type": "section", "fields": [
-            {"type": "mrkdwn", "text": f"*Company:*\n{lead.company or 'unknown'}"},
-            {"type": "mrkdwn", "text": f"*Email:*\n{lead.email}"},
-            {"type": "mrkdwn", "text": f"*Owner:*\n{owner or 'unassigned'}"},
-            {"type": "mrkdwn", "text": f"*Enriched via:*\n{enrichment_source}"},
-        ]},
+        {"type": "section", "text": {"type": "mrkdwn", "text": detail_lines}},
+        {"type": "divider"},
         {"type": "section",
-         "text": {"type": "mrkdwn", "text": f"*Why this score:*\n{reason_lines}"}},
+         "text": {"type": "mrkdwn", "text": f"*ICP fit breakdown*\n\n{reason_lines}"}},
         {"type": "context", "elements": [
             {"type": "mrkdwn",
              "text": f"contact `{contact_id}` · lead-pipeline"},
