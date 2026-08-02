@@ -2,33 +2,42 @@ from app.models import Enrichment, LeadPayload
 from app.scoring import score_lead
 
 
-def _lead(email="maya@brightloop.io"):
-    return LeadPayload(email=email, first_name="Maya")
+def _lead(email="maya@brightloop.io", message=""):
+    return LeadPayload(email=email, first_name="Maya", message=message)
 
 
-def test_icp_fit_lead_scores_high_with_reasons():
+def test_icp_fit_lead_scores_100_with_reasons():
     enrichment = Enrichment(
         source="mock", job_title="VP of Revenue Operations", industry="SaaS",
         employee_count=240, tech_keywords=["hubspot"],
     )
-    score, reasons = score_lead(_lead(), enrichment)
-    assert score == 100  # 15 email + 25 industry + 25 headcount + 20 title + 15 tech
+    score, reasons = score_lead(_lead(message="we'd like a demo this quarter"),
+                                enrichment)
+    assert score == 100  # 25 industry + 25 headcount + 20 title + 15 intent + 15 tech
     assert any("Industry match" in r for r in reasons)
     assert any("Decision-maker title" in r for r in reasons)
-    assert all("(+" in r for r in reasons)  # every reason carries its points
+    assert any("Buying intent" in r for r in reasons)
 
 
-def test_freemail_unenriched_lead_scores_zero():
+def test_freemail_unenriched_lead_scores_zero_not_negative():
     score, reasons = score_lead(_lead("riley@gmail.com"), Enrichment(source="none"))
-    assert score == 0
+    assert score == 0  # -10 penalty clamped at floor
     assert any("Personal email" in r for r in reasons)
+
+
+def test_intent_keywords_score_without_any_enrichment():
+    score, reasons = score_lead(
+        _lead(message="Comparing vendors, need pricing for next quarter"),
+        Enrichment(source="none"))
+    assert score == 15
+    assert any("Buying intent" in r for r in reasons)
 
 
 def test_out_of_band_headcount_gets_no_headcount_points():
     enrichment = Enrichment(source="mock", industry="Transportation",
                             employee_count=3200)
     score, reasons = score_lead(_lead("dana@hollowaylogistics.com"), enrichment)
-    assert score == 15  # work email only
+    assert score == 0  # nothing qualifies; work email is no longer rewarded
     assert any("outside ICP band" in r for r in reasons)
 
 

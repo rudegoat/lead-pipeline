@@ -1,7 +1,15 @@
 """ICP scoring: transparent weighted rules, 0-100 plus reasons a rep can read.
 
-Deliberately rules-based rather than a model: revenue teams need to be able
-to read, audit, and tweak why a lead scored the way it did. Every reason
+Rubric (what a RevOps team actually weighs on an inbound form lead):
+  +25  industry fit          -- are they the kind of company we sell to
+  +25  headcount in band     -- can they afford us / are they big enough
+  +20  decision-maker title  -- can this person say yes (+10 manager-level)
+  +15  buying intent         -- did the message hand-raise (demo, pricing...)
+  +15  stack signals         -- tools we integrate with or displace
+  -10  personal email        -- penalty: anonymous/low-commitment submission
+
+Deliberately rules-based rather than a model: the team must be able to
+read, audit, and tweak why a lead scored the way it did. Every reason
 carries its point value so the alert doubles as a scoring audit.
 """
 from app.dedupe import is_free_email
@@ -16,27 +24,26 @@ SENIOR_TITLE_KEYWORDS = ["chief", "cxo", "ceo", "cto", "cmo", "cro", "founder",
                          "president", "owner"]
 MID_TITLE_KEYWORDS = ["manager", "lead", "principal"]
 
+INTENT_KEYWORDS = ["demo", "pricing", "price", "quote", "trial", "evaluate",
+                   "evaluation", "implement", "migrate", "switch", "buy",
+                   "purchase", "vendor", "compare", "this quarter", "urgent"]
+
 ICP_BAND = (50, 1000)
 
 WEIGHTS = {
-    "work_email": 15,
     "industry_fit": 25,
     "headcount_fit": 25,
     "senior_title": 20,
     "mid_title": 10,
+    "intent": 15,
     "tech_signals": 15,
+    "freemail_penalty": -10,
 }
 
 
 def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str]]:
     score = 0
     reasons: list[str] = []
-
-    if not is_free_email(lead.email):
-        score += WEIGHTS["work_email"]
-        reasons.append(f"Work-domain email (+{WEIGHTS['work_email']})")
-    else:
-        reasons.append("Personal email domain (+0)")
 
     industry = enrichment.industry.lower()
     if industry and any(k in industry for k in TARGET_INDUSTRY_KEYWORDS):
@@ -66,10 +73,21 @@ def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str
             reasons.append(
                 f"Manager-level title: {enrichment.job_title} (+{WEIGHTS['mid_title']})")
 
+    message = lead.message.lower()
+    intent_hits = [k for k in INTENT_KEYWORDS if k in message]
+    if intent_hits:
+        score += WEIGHTS["intent"]
+        reasons.append(
+            f"Buying intent in message: \"{intent_hits[0]}\" (+{WEIGHTS['intent']})")
+
     if enrichment.tech_keywords:
         score += WEIGHTS["tech_signals"]
         reasons.append(
             "Stack signals: " + ", ".join(enrichment.tech_keywords[:5])
             + f" (+{WEIGHTS['tech_signals']})")
 
-    return min(score, 100), reasons
+    if is_free_email(lead.email):
+        score += WEIGHTS["freemail_penalty"]
+        reasons.append(f"Personal email domain ({WEIGHTS['freemail_penalty']})")
+
+    return max(0, min(score, 100)), reasons
