@@ -208,6 +208,18 @@ class HubSpotClient:
         self._request("PATCH", f"/crm/v3/objects/contacts/{contact_id}",
                       json={"properties": {"hubspot_owner_id": results[0]["id"]}})
 
+    def get_contact_owner(self, contact_id: str) -> str:
+        """Email of the contact's current owner, or '' if unowned."""
+        data = self._request("GET", f"/crm/v3/objects/contacts/{contact_id}",
+                             params={"properties": "hubspot_owner_id"})
+        owner_id = (data.get("properties") or {}).get("hubspot_owner_id")
+        if not owner_id:
+            return ""
+        try:
+            return self._request("GET", f"/crm/v3/owners/{owner_id}").get("email", "")
+        except httpx.HTTPStatusError:
+            return ""
+
 
 class FakeHubSpot:
     """In-memory drop-in for MOCK mode and tests. Same interface, no network."""
@@ -268,3 +280,6 @@ class FakeHubSpot:
 
     def assign_owner(self, contact_id: str, owner_email: str) -> None:
         self.owner_assignments[contact_id] = owner_email
+
+    def get_contact_owner(self, contact_id: str) -> str:
+        return self.owner_assignments.get(contact_id, "")

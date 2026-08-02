@@ -94,11 +94,12 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
         if company_id:
             crm.associate_contact_company(contact_id, company_id)
 
-        owner = ""
-        if contact_created:  # don't steal ownership on repeat submissions
+        if contact_created:
             owner = router.next_owner(crm.list_owner_emails())
             if owner:
                 crm.assign_owner(contact_id, owner)
+        else:  # repeat submission: report the existing owner, don't reshuffle
+            owner = crm.get_contact_owner(contact_id)
 
         send_lead_alert(lead, score, reasons, owner, contact_id, enrichment.source)
 
