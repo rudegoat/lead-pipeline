@@ -1,5 +1,9 @@
 """ICP scoring: transparent weighted rules, 0-100 plus reasons a rep can read.
 
+The spec lives in config/icp.md -- a document the revenue team owns and can
+argue with. This file implements it; a test asserts the two agree on the size
+band so they cannot silently drift apart.
+
 Rubric (what a RevOps team actually weighs on an inbound form lead):
   +25  industry fit          -- are they the kind of company we sell to
   +25  headcount in band     -- can they afford us / are they big enough

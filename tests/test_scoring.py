@@ -126,3 +126,17 @@ def test_tech_filter_drops_website_noise():
            "Google Analytics", "cloudflare network error logging", "Stripe"]
     kept = filter_tech(raw)
     assert kept == ["hubspot", "google analytics", "stripe"]
+
+
+def test_documented_icp_matches_the_code():
+    """config/icp.md is the spec a revenue team argues with; scoring.py
+    implements it. If someone tunes one without the other, fail loudly."""
+    from pathlib import Path
+    from app.scoring import ICP_BAND, NEW_IN_ROLE_MONTHS, RECENT_FUNDING_MONTHS, WEIGHTS
+
+    doc = (Path(__file__).parent.parent / "config" / "icp.md").read_text(encoding="utf-8")
+    assert f"{ICP_BAND[0]}-{ICP_BAND[1]}" in doc, "size band drifted from the doc"
+    assert f"<= {NEW_IN_ROLE_MONTHS} months" in doc, "tenure trigger drifted"
+    assert f"last {RECENT_FUNDING_MONTHS} months" in doc, "funding trigger drifted"
+    for points in (WEIGHTS["industry_fit"], WEIGHTS["senior_title"], WEIGHTS["intent"]):
+        assert f"| {points} |" in doc, f"weight {points} missing from the doc table"
