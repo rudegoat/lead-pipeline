@@ -64,6 +64,19 @@ DEMO_FORM = """<!doctype html>
  li{margin:.35rem 0;font-size:.9rem}
  .err{color:var(--bad);font-weight:600}
  .hint{color:var(--mut);font-size:.8rem;margin-top:.75rem}
+
+ .stack{margin-top:.2rem}
+ .stack h2{font-size:.95rem;margin:0 0 .15rem}
+ .stack .grp{display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin:.55rem 0}
+ .stack .lbl{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;
+             color:var(--mut);min-width:96px}
+ .tag{display:inline-block;border-radius:6px;padding:.2rem .55rem;font-size:.75rem;
+      font-weight:600;border:1px solid var(--line);background:#fbfcfd;color:var(--ink)}
+ .tag.api{background:#eaf1f4;border-color:#cfe0e6;color:var(--brand)}
+ .tag.ai{background:#f3ecfa;border-color:#e0d0f0;color:#5b3d8a}
+ .tag.py{background:#eef5ee;border-color:#d3e6d3;color:#2c6b3f}
+ .stack .note{font-size:.78rem;color:var(--mut);margin:.7rem 0 0;line-height:1.5}
+ .stack a{color:var(--brand)}
 </style></head><body>
 <div class="card">
  <h1>Inbound Lead Pipeline</h1>
@@ -81,6 +94,13 @@ DEMO_FORM = """<!doctype html>
  </form>
 </div>
 <div class="card" id="result"></div>
+<div class="card stack">
+ <h2>Built with</h2>
+ <div class="grp"><span class="lbl">Runtime</span><span class="tag py">Python 3.12</span><span class="tag py">FastAPI</span><span class="tag py">Vercel serverless</span></div><div class="grp"><span class="lbl">CRM</span><span class="tag api">HubSpot CRM API v3 / v4</span></div><div class="grp"><span class="lbl">Enrichment</span><span class="tag api">AI-Ark</span><span class="tag api">Prospeo</span><span class="tag api">domain scrape fallback</span></div><div class="grp"><span class="lbl">Messaging</span><span class="tag api">Slack Block Kit</span></div><div class="grp"><span class="lbl">Libraries</span><span class="tag py">httpx</span><span class="tag py">pydantic</span><span class="tag py">rapidfuzz</span><span class="tag py">tenacity</span><span class="tag py">pytest</span></div>
+ <p class="note">No LLM in this service - ICP scoring is deliberately rules-based so a revenue team can read and change it &middot;
+ <a href="https://github.com/rudegoat/lead-pipeline" target="_blank" rel="noopener">Source on GitHub</a></p>
+</div>
+
 <script>
 /* Access key handling.
    Accept ?key=... once, remember it in localStorage, then strip it from the
