@@ -58,6 +58,31 @@ def test_industry_maps_to_hubspot_enum_or_drops():
     assert to_hubspot_industry("") == ""
 
 
+def test_new_in_seat_decision_maker_scores_the_trigger():
+    """A leader who just changed roles is re-evaluating their stack."""
+    fresh = Enrichment(source="mock", job_title="VP of Revenue Operations",
+                       months_in_role=3)
+    settled = Enrichment(source="mock", job_title="VP of Revenue Operations",
+                         months_in_role=48)
+    fresh_score, reasons = score_lead(_lead(), fresh)
+    settled_score, _ = score_lead(_lead(), settled)
+    assert fresh_score == settled_score + 10
+    assert any("New in role" in r for r in reasons)
+
+
+def test_tenure_bonus_needs_a_title():
+    """Months-in-role without a known title isn't a decision-maker signal."""
+    anonymous = Enrichment(source="mock", months_in_role=2)
+    score, reasons = score_lead(_lead(), anonymous)
+    assert not any("New in role" in r for r in reasons)
+
+
+def test_unknown_tenure_is_not_penalised():
+    unknown = Enrichment(source="mock", job_title="VP Sales", months_in_role=None)
+    score, _ = score_lead(_lead(), unknown)
+    assert score == 20   # senior title only, no tenure bonus and no penalty
+
+
 def test_tech_filter_drops_website_noise():
     from app.enrichment.tech_filter import filter_tech
     raw = ["nginx", "euro", "iphone / mobile compatible", "HubSpot",

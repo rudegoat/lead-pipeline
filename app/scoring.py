@@ -29,6 +29,7 @@ INTENT_KEYWORDS = ["demo", "pricing", "price", "quote", "trial", "evaluate",
                    "purchase", "vendor", "compare", "this quarter", "urgent"]
 
 ICP_BAND = (50, 1000)
+NEW_IN_ROLE_MONTHS = 9
 
 WEIGHTS = {
     "industry_fit": 25,
@@ -37,6 +38,7 @@ WEIGHTS = {
     "mid_title": 10,
     "intent": 15,
     "tech_signals": 15,
+    "new_in_role": 10,
     "freemail_penalty": -10,
 }
 
@@ -85,6 +87,17 @@ def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str
         reasons.append(
             "Stack signals: " + ", ".join(enrichment.tech_keywords[:5])
             + f" (+{WEIGHTS['tech_signals']})")
+
+    # New in seat: a decision-maker who changed roles recently is actively
+    # re-evaluating their stack. Scored as a trigger bonus rather than a core
+    # dimension -- it can push a strong lead to the top of the queue, and the
+    # total is clamped at 100.
+    months = enrichment.months_in_role
+    if months is not None and months <= NEW_IN_ROLE_MONTHS and title:
+        score += WEIGHTS["new_in_role"]
+        reasons.append(
+            f"New in role ({months} months) — active evaluation window "
+            f"(+{WEIGHTS['new_in_role']})")
 
     if is_free_email(lead.email):
         score += WEIGHTS["freemail_penalty"]

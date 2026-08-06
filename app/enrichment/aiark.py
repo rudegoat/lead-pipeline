@@ -12,6 +12,8 @@ Quirks handled: empty fields arrive as the literal string "None"; phone is
 an object; free-tier rate limits trip fast (429 -> exponential backoff);
 person data lives under profile/position_groups.
 """
+from datetime import datetime, timezone
+
 import httpx
 from tenacity import (retry, retry_if_exception, stop_after_attempt,
                       wait_exponential)
@@ -121,6 +123,22 @@ class AIArkProvider(EnrichmentProvider):
         employees = org.get("employees") or {}
         location = data.get("location") or {}
         link = data.get("link") or {}
+
+        # Role start date -> months in seat. A decision-maker who changed roles
+        # recently is re-evaluating their stack; it's one of the strongest
+        # buying triggers in B2B, and it's sitting in the payload for free.
+        tenure = ((data.get("statistics") or {}).get("experience") or {}).get("tenure") or {}
+        role_start = _clean(tenure.get("title")) or _clean((groups[0].get("date") or {}).get("start")
+                                                           if groups else "")
+        months = None
+        if role_start:
+            try:
+                started = datetime.strptime(role_start[:10], "%Y-%m-%d")
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                months = max(0, (now.year - started.year) * 12 + now.month - started.month)
+            except ValueError:
+                months = None
+
         return {
             "job_title": title,
             "company_name": org_name,
@@ -128,8 +146,12 @@ class AIArkProvider(EnrichmentProvider):
             "employee_count": _to_int(employees.get("end")) or _to_int(employees.get("start")),
             "linkedin_url": _clean(org.get("url")),
             "person_city": _clean(location.get("city")) or _clean(location.get("short")),
+            "person_state": _clean(location.get("state")),
             "person_country": _clean(location.get("country")),
             "person_linkedin": _clean(link.get("linkedin")),
+            "person_headline": _clean(profile.get("headline")),
+            "role_start_date": role_start[:10] if role_start else "",
+            "months_in_role": months,
         }
 
     def _parse_company(self, data: dict) -> dict:

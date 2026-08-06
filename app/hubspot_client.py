@@ -100,6 +100,12 @@ class HubSpotClient:
          "fieldType": "textarea"},
         {"name": "enrichment_source", "label": "Enrichment Source",
          "type": "string", "fieldType": "text"},
+        {"name": "linkedin_headline", "label": "LinkedIn Headline",
+         "type": "string", "fieldType": "text"},
+        {"name": "months_in_role", "label": "Months in Current Role",
+         "type": "number", "fieldType": "number"},
+        {"name": "role_start_date", "label": "Current Role Started",
+         "type": "string", "fieldType": "text"},
     ]
 
     def ensure_custom_properties(self) -> None:
