@@ -12,6 +12,8 @@ Deliberately rules-based rather than a model: the team must be able to
 read, audit, and tweak why a lead scored the way it did. Every reason
 carries its point value so the alert doubles as a scoring audit.
 """
+import re
+
 from app.dedupe import is_free_email
 from app.models import Enrichment, LeadPayload
 
@@ -19,10 +21,19 @@ TARGET_INDUSTRY_KEYWORDS = [
     "saas", "software", "technology", "internet", "e-commerce", "ecommerce",
     "retail", "fintech", "information technology",
 ]
-SENIOR_TITLE_KEYWORDS = ["chief", "cxo", "ceo", "cto", "cmo", "cro", "founder",
-                         "vp", "vice president", "head of", "director",
-                         "president", "owner"]
-MID_TITLE_KEYWORDS = ["manager", "lead", "principal"]
+# Word-boundary matching, not substring: "Marketing Coordinator" contains the
+# substring "coo", which scored a coordinator as a chief operating officer.
+# Short acronyms make naive `in` checks actively wrong here.
+SENIOR_TITLE_RE = re.compile(
+    r"\b(chief|cxo|ceo|cto|cmo|cro|cfo|coo|cio|chro"
+    r"|founder|co-founder|vp|svp|evp|vice president|head of|director"
+    r"|president|owner|partner"
+    # board-level: observed live as "Chairperson of the Board", which scored
+    # zero seniority because the list only knew operating titles
+    r"|chair|chairman|chairperson|board member|managing director"
+    r"|general manager)\b",
+    re.IGNORECASE)
+MID_TITLE_RE = re.compile(r"\b(manager|lead|principal|supervisor)\b", re.IGNORECASE)
 
 INTENT_KEYWORDS = ["demo", "pricing", "price", "quote", "trial", "evaluate",
                    "evaluation", "implement", "migrate", "switch", "buy",
@@ -66,11 +77,11 @@ def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str
 
     title = enrichment.job_title.lower()
     if title:
-        if any(k in title for k in SENIOR_TITLE_KEYWORDS):
+        if SENIOR_TITLE_RE.search(title):
             score += WEIGHTS["senior_title"]
             reasons.append(
                 f"Decision-maker title: {enrichment.job_title} (+{WEIGHTS['senior_title']})")
-        elif any(k in title for k in MID_TITLE_KEYWORDS):
+        elif MID_TITLE_RE.search(title):
             score += WEIGHTS["mid_title"]
             reasons.append(
                 f"Manager-level title: {enrichment.job_title} (+{WEIGHTS['mid_title']})")

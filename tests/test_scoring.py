@@ -41,6 +41,21 @@ def test_out_of_band_headcount_gets_no_headcount_points():
     assert any("outside ICP band" in r for r in reasons)
 
 
+def test_board_and_c_suite_titles_count_as_decision_makers():
+    """Observed live: "Chairperson of the Board" scored zero seniority."""
+    for title in ["Chairperson of the Board", "Chairman", "CFO",
+                  "Chief Operating Officer", "Managing Director",
+                  "Board Member", "General Manager"]:
+        _, reasons = score_lead(_lead(), Enrichment(source="mock", job_title=title))
+        assert any("Decision-maker title" in r for r in reasons), f"{title} missed"
+
+
+def test_individual_contributor_titles_are_not_decision_makers():
+    for title in ["Software Engineer", "Marketing Coordinator", "Analyst"]:
+        _, reasons = score_lead(_lead(), Enrichment(source="mock", job_title=title))
+        assert not any("Decision-maker title" in r for r in reasons), f"{title} matched"
+
+
 def test_mid_title_scores_less_than_senior_title():
     senior = Enrichment(source="mock", job_title="VP Marketing")
     mid = Enrichment(source="mock", job_title="Marketing Manager")
