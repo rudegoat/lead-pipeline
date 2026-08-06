@@ -37,12 +37,40 @@ def _provider():
     return AIArkProvider("test-key", "")
 
 
+def test_headcount_band_uses_midpoint_not_the_top():
+    """Observed live: a 51-200 company was written to the CRM as "200"."""
+    from app.enrichment.aiark import _headcount
+
+    assert _headcount(51, 200) == (125, "51-200")
+    assert _headcount(1, 10) == (5, "1-10")
+    assert _headcount(10001, 50000) == (30000, "10001-50000")
+    assert _headcount(None, None) == (None, "")
+    assert _headcount(51, None) == (51, "51+")
+
+
+def test_midpoint_keeps_band_judgements_honest():
+    """A 11-50 company must not qualify for a 50-1000 ICP band just because
+    the top of its band grazes the floor."""
+    from app.enrichment.aiark import _headcount
+    from app.models import Enrichment
+    from app.scoring import ICP_BAND, score_lead
+    from app.models import LeadPayload
+
+    count, band = _headcount(11, 50)
+    lead = LeadPayload(email="a@acme.com", first_name="A")
+    _, reasons = score_lead(lead, Enrichment(source="mock", employee_count=count,
+                                             employee_range=band))
+    assert count == 30 and ICP_BAND[0] == 50
+    assert any("outside ICP band" in r and "11-50" in r for r in reasons)
+
+
 def test_aiark_person_parse_handles_none_strings_and_position_groups():
     lead = LeadPayload(email="p@stripe.com", first_name="P", company="Stripe Inc")
     parsed = _provider()._parse_person(AIARK_REVERSE_LOOKUP, lead)
     assert parsed["job_title"] == "Product Manager"
     assert parsed["company_name"] == "Stripe"
-    assert parsed["employee_count"] == 10000
+    assert parsed["employee_count"] == 7500        # midpoint of 5001-10000
+    assert parsed["employee_range"] == "5001-10000"
     assert parsed["industry"] == "Information Technology & Services"
     assert parsed["person_city"] == "New York City Metropolitan Area"
     assert parsed["person_country"] == "United States"

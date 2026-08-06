@@ -108,6 +108,11 @@ class HubSpotClient:
          "type": "string", "fieldType": "text"},
     ]
 
+    COMPANY_PROPERTIES = [
+        {"name": "employee_range", "label": "Employee Range (vendor band)",
+         "type": "string", "fieldType": "text"},
+    ]
+
     def ensure_custom_properties(self) -> None:
         """Idempotent bootstrap: create the lead_pipeline property group and
         score properties on contacts if missing. 409 (already exists) is fine."""
@@ -116,6 +121,10 @@ class HubSpotClient:
              {"name": "lead_pipeline", "label": "Lead Pipeline"}),
             *[("/crm/v3/properties/contacts", {**p, "groupName": "lead_pipeline"})
               for p in self.CUSTOM_PROPERTIES],
+            ("/crm/v3/properties/companies/groups",
+             {"name": "lead_pipeline", "label": "Lead Pipeline"}),
+            *[("/crm/v3/properties/companies", {**p, "groupName": "lead_pipeline"})
+              for p in self.COMPANY_PROPERTIES],
         ]:
             try:
                 self._request("POST", path, json=body)

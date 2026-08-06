@@ -65,15 +65,16 @@ def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str
 
     low, high = ICP_BAND
     if enrichment.employee_count is not None:
+        # vendors report a bucket; show the bucket, judge on its midpoint
+        shown = (f"{enrichment.employee_range} employees"
+                 if enrichment.employee_range
+                 else f"{enrichment.employee_count:,} employees")
         if low <= enrichment.employee_count <= high:
             score += WEIGHTS["headcount_fit"]
-            reasons.append(
-                f"Headcount {enrichment.employee_count:,} within ICP band "
-                f"{low}-{high:,} (+{WEIGHTS['headcount_fit']})")
+            reasons.append(f"{shown} — within ICP band {low}-{high:,} "
+                           f"(+{WEIGHTS['headcount_fit']})")
         else:
-            reasons.append(
-                f"Headcount {enrichment.employee_count:,} outside ICP band "
-                f"{low}-{high:,} (+0)")
+            reasons.append(f"{shown} — outside ICP band {low}-{high:,} (+0)")
 
     title = enrichment.job_title.lower()
     if title:

@@ -36,6 +36,24 @@ def _to_int(value) -> int | None:
         return None
 
 
+def _headcount(start, end) -> tuple[int | None, str]:
+    """Turn a vendor size band into (point estimate, readable range).
+
+    Vendors report headcount as a bucket, not a number: {start: 51, end: 200}.
+    Taking `end` inflates every company to the top of its band -- a 51-200
+    company was being written to the CRM as "200". The midpoint is the honest
+    point estimate, and the range string is kept so nobody mistakes an
+    estimate for a headcount.
+    """
+    lo, hi = _to_int(start), _to_int(end)
+    if lo is None and hi is None:
+        return None, ""
+    if lo is not None and hi is not None:
+        return (lo + hi) // 2, f"{lo}-{hi}"
+    known = lo if lo is not None else hi
+    return known, f"{known}+" if lo is not None else f"<{known}"
+
+
 def _is_rate_limit(exc: BaseException) -> bool:
     return (isinstance(exc, httpx.HTTPStatusError)
             and exc.response.status_code == 429)
@@ -139,11 +157,13 @@ class AIArkProvider(EnrichmentProvider):
             except ValueError:
                 months = None
 
+        headcount, band = _headcount(employees.get("start"), employees.get("end"))
         return {
             "job_title": title,
             "company_name": org_name,
             "industry": _clean(data.get("industry")),
-            "employee_count": _to_int(employees.get("end")) or _to_int(employees.get("start")),
+            "employee_count": headcount,
+            "employee_range": band,
             "linkedin_url": _clean(org.get("url")),
             "person_city": _clean(location.get("city")) or _clean(location.get("short")),
             "person_state": _clean(location.get("state")),
@@ -172,10 +192,18 @@ class AIArkProvider(EnrichmentProvider):
             t.get("name", "") if isinstance(t, dict) else str(t)
             for t in (company.get("technologies") or [])
         ]
+        # staff.total is the bottom of the band, not a real total -- prefer the
+        # explicit range when present
+        staff = summary.get("staff") or {}
+        staff_range = staff.get("range") or {}
+        headcount, band = _headcount(staff_range.get("start"), staff_range.get("end"))
+        if headcount is None:
+            headcount = _to_int(staff.get("total"))
         return {
             "company_name": _clean(summary.get("name")),
             "industry": _clean(summary.get("industry")),
-            "employee_count": _to_int((summary.get("staff") or {}).get("total")),
+            "employee_count": headcount,
+            "employee_range": band,
             "company_description": _clean(summary.get("description"))[:500],
             "tech_keywords": filter_tech(technologies),
             "city": _clean(headquarter.get("city")),

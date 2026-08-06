@@ -65,6 +65,7 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                 {
                     "industry": to_hubspot_industry(enrichment.industry),
                     "numberofemployees": enrichment.employee_count,
+                    "employee_range": enrichment.employee_range,
                     "description": enrichment.company_description,
                     "city": enrichment.city,
                     "country": enrichment.country,

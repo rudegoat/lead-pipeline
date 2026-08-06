@@ -20,7 +20,8 @@ class Enrichment(BaseModel):
     seniority: str = ""
     company_name: str = ""
     industry: str = ""
-    employee_count: int | None = None
+    employee_count: int | None = None   # midpoint estimate when only a band is known
+    employee_range: str = ""            # e.g. "51-200" as reported by the vendor
     company_description: str = ""
     tech_keywords: list[str] = []
     city: str = ""
