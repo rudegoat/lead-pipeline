@@ -16,7 +16,7 @@ from app.enrichment import enrich_lead
 from app.hubspot_client import FakeHubSpot, HubSpotClient, match_industry
 from app.models import LeadPayload, PipelineResult
 from app.routing import RoundRobin
-from app.scoring import score_lead
+from app.scoring import buying_signals, score_lead
 from app.slack import send_lead_alert
 
 log = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
 
     enrichment = enrich_lead(lead)          # never raises; worst case source="none"
     score, reasons = score_lead(lead, enrichment)
+    signals = buying_signals(enrichment)
 
     try:
         company_name = enrichment.company_name or lead.company
@@ -76,6 +77,13 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                     "founded_year": enrichment.founded_year,
                     "linkedin_company_page": enrichment.linkedin_url,
                     "phone": enrichment.phone,
+                    "funding_stage": enrichment.funding_stage,
+                    "last_funding_date": enrichment.last_funding_date,
+                    "months_since_funding": enrichment.months_since_funding,
+                    "revenue_range": enrichment.revenue_range,
+                    "key_investors": ", ".join(enrichment.investors),
+                    "buying_signals": "\n".join(f"• {s}" for s in signals),
+                    "account_icp_score": score,
                 },
             )
 

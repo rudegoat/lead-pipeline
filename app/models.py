@@ -30,6 +30,16 @@ class Enrichment(BaseModel):
     founded_year: int | None = None
     linkedin_url: str = ""
     phone: str = ""
+    # funding / revenue: "recently raised" is a genuine buying trigger and the
+    # vendor returns it in the same call we already pay for
+    funding_stage: str = ""
+    funding_total: int | None = None
+    last_funding_date: str = ""
+    last_funding_amount: int | None = None
+    months_since_funding: int | None = None
+    revenue_range: str = ""
+    investors: list[str] = []
+
     person_city: str = ""
     person_state: str = ""
     person_country: str = ""

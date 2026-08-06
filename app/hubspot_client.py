@@ -127,6 +127,20 @@ class HubSpotClient:
          "type": "string", "fieldType": "text"},
         {"name": "industry_raw", "label": "Industry (as reported by vendor)",
          "type": "string", "fieldType": "text"},
+        {"name": "buying_signals", "label": "Buying Signals",
+         "type": "string", "fieldType": "textarea"},
+        {"name": "funding_stage", "label": "Funding Stage",
+         "type": "string", "fieldType": "text"},
+        {"name": "last_funding_date", "label": "Last Funding Date",
+         "type": "string", "fieldType": "text"},
+        {"name": "months_since_funding", "label": "Months Since Last Raise",
+         "type": "number", "fieldType": "number"},
+        {"name": "revenue_range", "label": "Revenue Range (vendor band)",
+         "type": "string", "fieldType": "text"},
+        {"name": "key_investors", "label": "Key Investors",
+         "type": "string", "fieldType": "text"},
+        {"name": "account_icp_score", "label": "Account ICP Score",
+         "type": "number", "fieldType": "number"},
     ]
 
     _industry_options: list[tuple[str, str]] | None = None

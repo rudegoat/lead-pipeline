@@ -41,6 +41,7 @@ INTENT_KEYWORDS = ["demo", "pricing", "price", "quote", "trial", "evaluate",
 
 ICP_BAND = (50, 1000)
 NEW_IN_ROLE_MONTHS = 9
+RECENT_FUNDING_MONTHS = 12
 
 WEIGHTS = {
     "industry_fit": 25,
@@ -50,6 +51,7 @@ WEIGHTS = {
     "intent": 15,
     "tech_signals": 15,
     "new_in_role": 10,
+    "recent_funding": 10,
     "freemail_penalty": -10,
 }
 
@@ -108,11 +110,57 @@ def score_lead(lead: LeadPayload, enrichment: Enrichment) -> tuple[int, list[str
     if months is not None and months <= NEW_IN_ROLE_MONTHS and title:
         score += WEIGHTS["new_in_role"]
         reasons.append(
-            f"New in role ({months} months) — active evaluation window "
+            f"New in role ({months} months) - active evaluation window "
             f"(+{WEIGHTS['new_in_role']})")
+
+    # Freshly funded companies are actively spending; the round date comes back
+    # in the company lookup we already make.
+    since = enrichment.months_since_funding
+    if since is not None and since <= RECENT_FUNDING_MONTHS:
+        score += WEIGHTS["recent_funding"]
+        stage = enrichment.funding_stage or "funding round"
+        reasons.append(
+            f"Raised {stage} {since} months ago - budget available "
+            f"(+{WEIGHTS['recent_funding']})")
 
     if is_free_email(lead.email):
         score += WEIGHTS["freemail_penalty"]
         reasons.append(f"Personal email domain ({WEIGHTS['freemail_penalty']})")
 
     return max(0, min(score, 100)), reasons
+
+
+def buying_signals(enrichment: Enrichment) -> list[str]:
+    """Account-level triggers worth a rep's attention, newest first.
+
+    This is the honest, free version of what intent-data vendors sell: facts
+    the enrichment call already returned, stated plainly, with no claim to
+    know who visited a website.
+    """
+    signals: list[str] = []
+    since = enrichment.months_since_funding
+    if since is not None and since <= RECENT_FUNDING_MONTHS:
+        amount = (f" (${enrichment.last_funding_amount:,.0f})"
+                  if enrichment.last_funding_amount else "")
+        signals.append(
+            f"Raised {enrichment.funding_stage or 'a round'}{amount} "
+            f"{since} months ago - budget cycle likely open")
+    elif enrichment.funding_stage:
+        signals.append(f"Last raise: {enrichment.funding_stage}"
+                       + (f", {since} months ago" if since is not None else ""))
+
+    months = enrichment.months_in_role
+    if months is not None and months <= NEW_IN_ROLE_MONTHS and enrichment.job_title:
+        signals.append(
+            f"Contact is {months} months into the {enrichment.job_title} role - "
+            "new leaders re-evaluate their stack")
+
+    if enrichment.tech_keywords:
+        signals.append("Stack in use: " + ", ".join(enrichment.tech_keywords[:5]))
+
+    if enrichment.revenue_range:
+        signals.append(f"Revenue band: ${enrichment.revenue_range}")
+
+    if enrichment.investors:
+        signals.append("Backed by " + ", ".join(enrichment.investors[:4]))
+    return signals

@@ -199,11 +199,33 @@ class AIArkProvider(EnrichmentProvider):
         headcount, band = _headcount(staff_range.get("start"), staff_range.get("end"))
         if headcount is None:
             headcount = _to_int(staff.get("total"))
+        financial = company.get("financial") or {}
+        funding = financial.get("funding") or {}
+        rounds = funding.get("rounds") or []
+        last_round = rounds[0] if rounds else {}
+        last_date = _clean(last_round.get("announced_at")) or _clean(funding.get("date"))
+        months_since = None
+        if last_date:
+            try:
+                raised = datetime.strptime(last_date[:10], "%Y-%m-%d")
+                now = datetime.now(timezone.utc).replace(tzinfo=None)
+                months_since = max(0, (now.year - raised.year) * 12 + now.month - raised.month)
+            except ValueError:
+                months_since = None
+        revenue = ((financial.get("revenue") or {}).get("annual") or {})
+
         return {
             "company_name": _clean(summary.get("name")),
             "industry": _clean(summary.get("industry")),
             "employee_count": headcount,
             "employee_range": band,
+            "funding_stage": _clean(funding.get("type")).replace("_", " ").title(),
+            "funding_total": _to_int(funding.get("total_amount")),
+            "last_funding_date": last_date[:10] if last_date else "",
+            "last_funding_amount": _to_int(funding.get("last_amount")),
+            "months_since_funding": months_since,
+            "revenue_range": _clean(revenue.get("amount")),
+            "investors": [str(i) for i in (last_round.get("investors") or [])][:6],
             "company_description": _clean(summary.get("description"))[:500],
             "tech_keywords": filter_tech(technologies),
             "city": _clean(headquarter.get("city")),
