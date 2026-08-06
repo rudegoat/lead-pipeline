@@ -207,6 +207,7 @@ class AIArkProvider(EnrichmentProvider):
             "company_description": _clean(summary.get("description"))[:500],
             "tech_keywords": filter_tech(technologies),
             "city": _clean(headquarter.get("city")),
+            "state": _clean(headquarter.get("state")),
             "country": _clean(headquarter.get("country")),
             "founded_year": _to_int(summary.get("founded_year")),
             "linkedin_url": _clean(link.get("linkedin")),

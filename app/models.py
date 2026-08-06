@@ -25,6 +25,7 @@ class Enrichment(BaseModel):
     company_description: str = ""
     tech_keywords: list[str] = []
     city: str = ""
+    state: str = ""
     country: str = ""
     founded_year: int | None = None
     linkedin_url: str = ""

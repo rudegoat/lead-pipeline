@@ -20,6 +20,8 @@ from tenacity import (
     wait_exponential,
 )
 
+from rapidfuzz import fuzz
+
 from app import config
 from app.dedupe import is_same_company
 
@@ -27,37 +29,49 @@ log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
-# HubSpot's default company `industry` property is an enumeration -- free-text
-# vendor industries 400 on write. Map the common ones; unmapped industries are
-# dropped from the CRM property (the raw value still drives scoring).
-INDUSTRY_ENUM_MAP = {
-    "software": "COMPUTER_SOFTWARE",
+# HubSpot's company `industry` property is an enumeration of ~148 values and
+# rejects anything else, so free-text vendor industries have to be mapped.
+# A hand-written map covered a fraction of the taxonomy and silently dropped
+# the rest -- "professional training and coaching" is a real HubSpot option
+# that we were throwing away. Instead we read the allowed options from the
+# property definition and match against them.
+#
+# Aliases stay for vendor phrasings fuzzy matching cannot reach: "SaaS" has
+# no textual similarity to "Computer Software".
+INDUSTRY_ALIASES = {
     "saas": "COMPUTER_SOFTWARE",
+    "software development": "COMPUTER_SOFTWARE",
     "artificial intelligence": "COMPUTER_SOFTWARE",
-    "technology": "INFORMATION_TECHNOLOGY_AND_SERVICES",
-    "information technology": "INFORMATION_TECHNOLOGY_AND_SERVICES",
-    "internet": "INTERNET",
+    "fintech": "FINANCIAL_SERVICES",
     "e-commerce": "RETAIL",
     "ecommerce": "RETAIL",
-    "retail": "RETAIL",
-    "fintech": "FINANCIAL_SERVICES",
-    "financial": "FINANCIAL_SERVICES",
-    "banking": "BANKING",
+    "technology": "INFORMATION_TECHNOLOGY_AND_SERVICES",
     "logistics": "LOGISTICS_AND_SUPPLY_CHAIN",
-    "transportation": "LOGISTICS_AND_SUPPLY_CHAIN",
-    "marketing": "MARKETING_AND_ADVERTISING",
     "healthcare": "HOSPITAL_HEALTH_CARE",
-    "biotechnology": "BIOTECHNOLOGY",
 }
+INDUSTRY_MATCH_THRESHOLD = 82
 
 
-def to_hubspot_industry(raw: str) -> str:
-    lowered = raw.lower()
-    for keyword, enum_value in INDUSTRY_ENUM_MAP.items():
-        if keyword in lowered:
-            return enum_value
-    if raw:
-        log.info("industry %r has no HubSpot enum mapping; dropping property", raw)
+def match_industry(raw: str, options: list[tuple[str, str]]) -> str:
+    """Best HubSpot enum value for a vendor industry string, or "" if none fits.
+
+    `options` is [(label, value)] straight from the property definition.
+    """
+    if not raw:
+        return ""
+    lowered = raw.lower().strip()
+    for alias, value in INDUSTRY_ALIASES.items():
+        if alias in lowered:
+            return value
+    best_value, best_score = "", 0
+    for label, value in options:
+        score = fuzz.token_sort_ratio(lowered, label.lower())
+        if score > best_score:
+            best_value, best_score = value, score
+    if best_score >= INDUSTRY_MATCH_THRESHOLD:
+        return best_value
+    log.info("industry %r matched no HubSpot option (best %d); keeping raw only",
+             raw, best_score)
     return ""
 
 
@@ -111,7 +125,25 @@ class HubSpotClient:
     COMPANY_PROPERTIES = [
         {"name": "employee_range", "label": "Employee Range (vendor band)",
          "type": "string", "fieldType": "text"},
+        {"name": "industry_raw", "label": "Industry (as reported by vendor)",
+         "type": "string", "fieldType": "text"},
     ]
+
+    _industry_options: list[tuple[str, str]] | None = None
+
+    def industry_options(self) -> list[tuple[str, str]]:
+        """Allowed values for the enum `industry` property, fetched once."""
+        if self._industry_options is None:
+            try:
+                data = self._request("GET", "/crm/v3/properties/companies/industry")
+                self._industry_options = [(o["label"], o["value"])
+                                          for o in data.get("options", [])]
+                log.info("loaded %d HubSpot industry options",
+                         len(self._industry_options))
+            except httpx.HTTPError as exc:
+                log.warning("could not load industry options: %s", exc)
+                self._industry_options = []
+        return self._industry_options
 
     def ensure_custom_properties(self) -> None:
         """Idempotent bootstrap: create the lead_pipeline property group and

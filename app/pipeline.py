@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from app import config
 from app.dedupe import company_domain
 from app.enrichment import enrich_lead
-from app.hubspot_client import FakeHubSpot, HubSpotClient, to_hubspot_industry
+from app.hubspot_client import FakeHubSpot, HubSpotClient, match_industry
 from app.models import LeadPayload, PipelineResult
 from app.routing import RoundRobin
 from app.scoring import score_lead
@@ -63,11 +63,15 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
                 domain,
                 company_name or domain,
                 {
-                    "industry": to_hubspot_industry(enrichment.industry),
+                    "industry": match_industry(
+                        enrichment.industry,
+                        crm.industry_options() if hasattr(crm, "industry_options") else []),
+                    "industry_raw": enrichment.industry,
                     "numberofemployees": enrichment.employee_count,
                     "employee_range": enrichment.employee_range,
                     "description": enrichment.company_description,
                     "city": enrichment.city,
+                    "state": enrichment.state,
                     "country": enrichment.country,
                     "founded_year": enrichment.founded_year,
                     "linkedin_company_page": enrichment.linkedin_url,

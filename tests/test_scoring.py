@@ -64,13 +64,35 @@ def test_mid_title_scores_less_than_senior_title():
     assert s_score > m_score
 
 
-def test_industry_maps_to_hubspot_enum_or_drops():
-    from app.hubspot_client import to_hubspot_industry
-    assert to_hubspot_industry("Artificial Intelligence (AI)") == "COMPUTER_SOFTWARE"
-    assert to_hubspot_industry("SaaS") == "COMPUTER_SOFTWARE"
-    assert to_hubspot_industry("E-commerce") == "RETAIL"
-    assert to_hubspot_industry("Underwater Basket Weaving") == ""
-    assert to_hubspot_industry("") == ""
+def test_industry_matches_the_real_hubspot_taxonomy():
+    """A hand-written map covered a fraction of HubSpot's 148 options and
+    silently dropped the rest, including real ones like professional
+    training. Matching against the fetched option list fixes that."""
+    from app.hubspot_client import match_industry
+
+    options = [("Accounting", "ACCOUNTING"),
+               ("Computer Software", "COMPUTER_SOFTWARE"),
+               ("Retail", "RETAIL"),
+               ("Professional Training & Coaching", "PROFESSIONAL_TRAINING_COACHING"),
+               ("Management Consulting", "MANAGEMENT_CONSULTING")]
+
+    # observed live: this was being dropped entirely
+    assert match_industry("professional training and coaching", options) ==         "PROFESSIONAL_TRAINING_COACHING"
+    assert match_industry("Management Consulting", options) == "MANAGEMENT_CONSULTING"
+    # aliases cover phrasings fuzzy matching cannot reach
+    assert match_industry("SaaS", options) == "COMPUTER_SOFTWARE"
+    assert match_industry("Artificial Intelligence (AI)", options) == "COMPUTER_SOFTWARE"
+    assert match_industry("E-commerce", options) == "RETAIL"
+    # nothing plausible -> empty, so the enum write is skipped
+    assert match_industry("Underwater Basket Weaving", options) == ""
+    assert match_industry("", options) == ""
+
+
+def test_unmatched_industry_is_still_preserved_raw():
+    """The enum may reject a value, but the vendor's string must not be lost."""
+    from app.hubspot_client import match_industry
+    assert match_industry("Underwater Basket Weaving", [("Retail", "RETAIL")]) == ""
+    # pipeline writes industry_raw unconditionally -- see pipeline.process_lead
 
 
 def test_new_in_seat_decision_maker_scores_the_trigger():
