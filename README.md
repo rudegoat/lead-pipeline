@@ -17,20 +17,31 @@ This service turns a form submission into a scored, enriched, deduplicated, owne
 ## Architecture
 
 ```mermaid
-flowchart LR
-    A[Any website form\nPOST /webhook/lead\n+ secret header] --> C{Cached by domain?}
-    C -->|hit, 0 credits| S[ICP scoring]
-    C -->|miss| B{Enrichment waterfall}
-    B -->|1. person + company| K[AI-Ark\nreverse-lookup + company search]
-    B -->|2. person + company| P[Prospeo\nenrich-person / company]
-    B -->|3. free fallback| D[Domain scrape]
-    B -->|all fail| U[Proceed unenriched]
-    B --> S
-    S --> DD{Dedupe\nemail + domain + fuzzy name}
-    DD --> E[Idempotent upsert\ncontact + company + score + signals]
-    E --> F[Round-robin routing\nfirst contact only]
-    F --> G[Slack Block Kit alert]
-    E -. permanent failure .-> X[(dead_letter.jsonl)]
+flowchart TD
+    A["Website form<br/>POST /webhook/lead + secret"] --> RL{"Auth + rate limit"}
+    RL -->|"401 / 429"| STOP["Rejected"]
+    RL -->|ok| CACHE{"Domain already enriched?"}
+
+    CACHE -->|"cache hit - 0 credits"| SCORE
+    CACHE -->|miss| W1
+
+    subgraph WF ["Enrichment waterfall - first success wins"]
+        direction TB
+        W1["1. AI-Ark<br/>person lookup + company search"] -->|"no match"| W2
+        W2["2. Prospeo<br/>enrich-person / enrich-company"] -->|"no match"| W3
+        W3["3. Domain scrape<br/>free fallback"] -->|"nothing found"| W4["Proceed unenriched"]
+    end
+
+    W1 & W2 & W3 & W4 --> GUARD{"Trust guard<br/>does the matched employer<br/>match the lead's company?"}
+    GUARD -->|no| DROP["Discard person data,<br/>keep company data"]
+    GUARD -->|yes| SCORE
+    DROP --> SCORE
+
+    SCORE["ICP scoring<br/>fit, authority, intent, triggers"] --> DD{"Dedupe<br/>email, then domain,<br/>then fuzzy company name"}
+    DD --> UP["Idempotent upsert<br/>contact + company + score + signals"]
+    UP --> ROUTE["Round-robin owner<br/>on first creation only"]
+    ROUTE --> SLACK["Slack alert with score breakdown"]
+    UP -.->|"permanent failure"| DL[("dead_letter.jsonl")]
 ```
 
 The ICP itself is a document the revenue team can argue with — [config/icp.md](config/icp.md) — and a test fails the build if the code and the doc disagree on the size band or trigger windows.
@@ -105,6 +116,23 @@ Custom properties bootstrap themselves on first run — no manual CRM setup.
 - Enrichment spend: **~0.6 credits per net-new domain, 0 for repeats**.
 - Fields written per enriched lead: **30+** across contact and company.
 - Rate limiting: 10 requests/min and 200/day per caller, 429 with `Retry-After`.
+
+## Tools and APIs used
+
+| Layer | What |
+|---|---|
+| CRM | HubSpot CRM API v3 and v4 — objects, search, associations, property definitions |
+| Enrichment | AI-Ark (person reverse-lookup, company search), Prospeo (enrich-person, enrich-company) |
+| Fallback | Direct HTTP fetch of the company's own site, no vendor |
+| Messaging | Slack Incoming Webhooks (Block Kit) |
+| Key libraries | httpx, pydantic, rapidfuzz (fuzzy company matching), tenacity (retry with backoff), python-dotenv |
+| Language / runtime | Python 3.11+, FastAPI, Uvicorn |
+| Hosting | Vercel serverless functions |
+| CI | GitHub Actions (tests on push, scheduled health check) |
+| Testing | pytest — full suite runs offline with no API keys |
+
+No LLM is used in this repo — scoring is deliberately rules-based so a revenue
+team can read, audit and change it.
 
 ## License
 
