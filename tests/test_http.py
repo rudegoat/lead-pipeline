@@ -191,7 +191,7 @@ def test_live_run_does_not_write_unless_enabled(monkeypatch):
     assert "hubspot" in joined and "slack" in joined
 
 
-def test_sample_results_are_public_and_walkthrough_is_absent():
+def test_sample_results_are_public_and_walkthrough_is_served():
     client = TestClient(app)
     html = client.get("/").text
     assert "https://github.com/rudegoat/lead-pipeline" in html
@@ -213,5 +213,11 @@ def test_sample_results_are_public_and_walkthrough_is_absent():
     assert payload["summary"]["submissions"] == 6
     assert payload["summary"]["contacts"] == 5
     assert "fictional" in payload["disclaimer"].lower() or "sample" in payload["disclaimer"].lower()
-    missing = client.get("/walkthrough.mp4")
-    assert missing.status_code == 404
+    video = client.get("/walkthrough.mp4")
+    assert video.status_code == 200
+    assert video.headers["content-type"].startswith("video/mp4")
+    assert client.head("/walkthrough.mp4").status_code == 200
+    poster = client.get("/walkthrough-poster.png")
+    assert poster.status_code == 200
+    assert poster.headers["content-type"].startswith("image/png")
+    assert "autoplay" not in html
