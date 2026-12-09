@@ -48,6 +48,9 @@ def send_lead_alert(lead, score: int, reasons: list[str], owner: str,
         "text": _fallback_text(lead, score, owner),  # notification preview
         "blocks": _blocks(lead, score, reasons, owner, contact_id, enrichment_source),
     }
+    if not config.MOCK and config.SLACK_WEBHOOK_URL and not config.writes_enabled():
+        log.info("skipping Slack post for %s; ENABLE_WRITES is off", lead.email)
+        return
     if config.MOCK or not config.SLACK_WEBHOOK_URL:
         config.STATE_DIR.mkdir(parents=True, exist_ok=True)
         entry = {"ts": datetime.now(timezone.utc).isoformat(),

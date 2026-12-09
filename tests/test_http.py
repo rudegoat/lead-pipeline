@@ -113,4 +113,105 @@ def test_auth_and_rate_limit_responses_unchanged(monkeypatch):
     )
     assert blocked.status_code == 429
     assert blocked.headers["retry-after"] == "17"
-    assert blocked.json()["detail"] == "rate limited (burst), retry in 17s"
+    detail = blocked.json()["detail"]
+    assert isinstance(detail, str)
+    assert "live runs" in detail
+    assert "traceback" not in detail.lower()
+    assert "{" not in detail
+
+
+def test_invalid_body_is_rejected_before_parsing_when_the_key_is_wrong(monkeypatch):
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    calls = []
+    monkeypatch.setattr("app.main.check", lambda client_id: calls.append(client_id))
+    denied = TestClient(app).post(
+        "/webhook/lead",
+        content=b"this is not json",
+        headers={"Content-Type": "application/json", "X-Webhook-Secret": "nope"},
+    )
+    assert denied.status_code == 401
+    assert denied.json() == {"detail": "invalid webhook secret"}
+    assert calls == []
+
+
+def test_valid_key_with_a_bad_body_is_a_friendly_422(monkeypatch):
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr("app.main.check", lambda client_id: None)
+    bad = TestClient(app).post(
+        "/webhook/lead",
+        content=b"{",
+        headers={"Content-Type": "application/json", "X-Webhook-Secret": "sekrit"},
+    )
+    assert bad.status_code == 422
+    detail = bad.json()["detail"]
+    assert isinstance(detail, str)
+    assert "email" in detail.lower()
+    assert "traceback" not in detail.lower()
+
+
+def test_oversized_body_is_rejected(monkeypatch):
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr("app.main.check", lambda client_id: None)
+    huge = b'{"email":"a@contoso.example","first_name":"A","message":"' + (b"x" * 20_000) + b'"}'
+    blocked = TestClient(app).post(
+        "/webhook/lead",
+        content=huge,
+        headers={"Content-Type": "application/json", "X-Webhook-Secret": "sekrit"},
+    )
+    assert blocked.status_code == 413
+    assert "too large" in blocked.json()["detail"]
+
+
+def test_live_run_does_not_write_unless_enabled(monkeypatch):
+    from app.models import Enrichment
+
+    monkeypatch.setattr(config, "MOCK", False)
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.delenv("ENABLE_WRITES", raising=False)
+    monkeypatch.setattr("app.main.check", lambda client_id: None)
+    monkeypatch.setattr("app.pipeline.enrich_lead", lambda lead: Enrichment(source="none"))
+
+    def forbid(*args, **kwargs):
+        raise AssertionError("external write attempted")
+
+    monkeypatch.setattr("app.pipeline.get_crm", forbid)
+    monkeypatch.setattr("app.pipeline.send_lead_alert", forbid)
+    monkeypatch.setattr("app.slack.httpx.post", forbid)
+    res = TestClient(app).post(
+        "/webhook/lead",
+        json={"email": "maya.torres@contoso.example", "first_name": "Maya", "company": "Contoso"},
+        headers={"X-Webhook-Secret": "sekrit", "Accept": "application/json"},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["writes_applied"] is False
+    assert body["contact_id"] == ""
+    assert any(line.startswith("would write:") for line in body["would_write"])
+    joined = " ".join(body["would_write"]).lower()
+    assert "hubspot" in joined and "slack" in joined
+
+
+def test_sample_results_are_public_and_walkthrough_is_absent():
+    client = TestClient(app)
+    html = client.get("/").text
+    assert "https://github.com/rudegoat/lead-pipeline" in html
+    assert 'href="https://gtm-hub-bice.vercel.app"' in html
+    assert "All projects" in html
+    assert "https://in.linkedin.com/in/freelancersuraj" in html
+    assert "https://github.com/rudegoat" in html
+    assert "Built by Suraj Santlani" in html
+    assert 'id="walkthrough"' in html
+    assert "/walkthrough.mp4" in html
+    assert "preload=\"metadata\"" in html
+    assert "playsinline" in html
+    assert "controls" in html
+    assert 'id="tab-sample"' in html
+    assert 'aria-selected="true"' in html
+    sample = client.get("/sample-results", headers={"Accept": "application/json"})
+    assert sample.status_code == 200
+    payload = sample.json()
+    assert payload["summary"]["submissions"] == 6
+    assert payload["summary"]["contacts"] == 5
+    assert "fictional" in payload["disclaimer"].lower() or "sample" in payload["disclaimer"].lower()
+    missing = client.get("/walkthrough.mp4")
+    assert missing.status_code == 404

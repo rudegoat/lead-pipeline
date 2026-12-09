@@ -4,7 +4,7 @@
 
 Inbound lead automation, live demo on demo data against real APIs: webhook → person + company enrichment waterfall → intent-aware ICP scoring → dedupe → idempotent CRM upsert → owner routing → Slack alert.
 
-> 🌐 **Live demo instance on demo data:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` is public; the demo form is access-key gated so strangers can't spend its vendor credits. Contacts are invented seed data; enrichment, CRM, and Slack calls use real APIs.
+> 🌐 **Live demo instance on demo data:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` and the sample-results tab are public. A live run is access-key gated and rate limited so a shared key cannot drain vendor credits. Sample companies are fictional. Enrichment can call real providers; HubSpot creates and Slack posts stay off unless `ENABLE_WRITES=true`.
 >
 > 🎥 **2-minute demo:** _Loom link coming soon_
 
@@ -37,7 +37,9 @@ flowchart TD
     GUARD -->|yes| SCORE
     DROP --> SCORE
 
-    SCORE["ICP scoring<br/>fit, authority, intent, triggers"] --> DD{"Dedupe<br/>email, then domain,<br/>then fuzzy company name"}
+    SCORE["ICP scoring<br/>fit, authority, intent, triggers"] --> WRITE{"ENABLE_WRITES?"}
+    WRITE -->|no, the default| PREVIEW["would-write preview<br/>no CRM record, no Slack post"]
+    WRITE -->|yes| DD{"Dedupe<br/>email, then domain,<br/>then fuzzy company name"}
     DD --> UP["Idempotent upsert<br/>contact + company + score + signals"]
     UP --> ROUTE["Round-robin owner<br/>on first creation only"]
     ROUTE --> SLACK["Slack alert with score breakdown"]
@@ -66,7 +68,7 @@ git clone https://github.com/rudegoat/lead-pipeline
 cd lead-pipeline
 python -m venv .venv && . .venv/Scripts/activate   # Windows; use bin/activate elsewhere
 pip install -r requirements.txt
-pytest -q                                          # 54 tests, all offline
+pytest -q                                          # offline; no API keys
 MOCK=true python -m app.main                       # demo on bundled fixture data
 ```
 
@@ -89,9 +91,14 @@ npx vercel deploy      # or your own serverless host
 | `WEBHOOK_SECRET` | Gates the webhook; the demo page stores it per browser |
 | `MOCK` | `true` = fixtures only, no network, no keys |
 | `ENABLE_API_DOCS` | `true` exposes `/docs`, `/redoc`, and `/openapi.json`; hidden when unset |
+| `ENABLE_WRITES` | `true` allows HubSpot creates/updates and Slack posts. Off by default |
+| `DEMO_RATE_PER_HOUR` | Live runs per IP per hour. Default 5 |
+| `DEMO_DAILY_CAP` | Live runs per UTC day across all visitors. Default 40 |
+| `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional shared counters. Without them, each serverless instance counts in memory |
+| `DEMO_MAX_BODY_BYTES` | Max webhook body. Default 16384. There is no LLM call, so there is no max-token setting |
 | `STATE_DIR` / `DEAD_LETTER_PATH` | Override for read-only filesystems (`/tmp` on Vercel) |
 
-Custom properties bootstrap themselves on first run — no manual CRM setup.
+Custom properties bootstrap themselves on the first run with `ENABLE_WRITES=true` — no manual CRM setup. With writes off, that bootstrap does not run.
 
 ## What lands in the CRM
 
@@ -101,7 +108,7 @@ Custom properties bootstrap themselves on first run — no manual CRM setup.
 
 ## Tests
 
-54 tests, concentrated on the failures that show up against live APIs:
+67 tests, concentrated on the failures that show up against live APIs:
 
 - **Dedupe:** naming variants match, different companies don't, legal suffixes strip only at word end.
 - **Idempotency:** same payload twice → one contact, one company, same IDs; owners don't reshuffle.
@@ -116,7 +123,7 @@ Custom properties bootstrap themselves on first run — no manual CRM setup.
 - Duplicate records across repeated submissions: **0**.
 - Enrichment spend: **~0.6 credits per net-new domain, 0 for repeats**.
 - Fields written per enriched lead: **30+** across contact and company.
-- Rate limiting: 10 requests/min and 200/day per caller, 429 with `Retry-After`.
+- Rate limiting: 5 live runs per IP per hour and 40 per UTC day across all visitors, 429 with `Retry-After`. In-memory per instance unless Upstash Redis is configured.
 
 ## Tools and APIs used
 

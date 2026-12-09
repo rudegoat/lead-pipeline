@@ -1,33 +1,33 @@
 [
   {
-    "email": "maya.torres@brightloop.io",
+    "email": "maya.torres@contoso.example",
     "first_name": "Maya",
     "last_name": "Torres",
-    "company": "BrightLoop Inc.",
-    "website": "https://brightloop.io",
+    "company": "Contoso",
+    "website": "https://contoso.example",
     "message": "Looking to consolidate our revenue stack."
   },
   {
-    "email": "j.okafor@quartzlane.com",
+    "email": "j.okafor@adventure-works.example",
     "first_name": "Jide",
     "last_name": "Okafor",
-    "company": "Quartzlane",
+    "company": "Adventure Works",
     "website": "",
     "message": "Saw your pricing page, want a demo."
   },
   {
-    "email": "sam@fernworks.dev",
+    "email": "sam@litware.example",
     "first_name": "Sam",
     "last_name": "Whitfield",
-    "company": "Fernworks",
-    "website": "https://fernworks.dev",
+    "company": "Litware",
+    "website": "https://litware.example",
     "message": "Early stage, exploring options."
   },
   {
-    "email": "dana.pruitt@hollowaylogistics.com",
+    "email": "dana.pruitt@proseware.example",
     "first_name": "Dana",
     "last_name": "Pruitt",
-    "company": "Holloway Logistics LLC",
+    "company": "Proseware",
     "website": "",
     "message": "Comparing vendors for next year."
   },
@@ -40,11 +40,11 @@
     "message": "just curious"
   },
   {
-    "email": "maya.torres@brightloop.io",
+    "email": "maya.torres@contoso.example",
     "first_name": "Maya",
     "last_name": "Torres",
-    "company": "BRIGHTLOOP, Inc",
-    "website": "https://www.brightloop.io",
+    "company": "CONTOSO",
+    "website": "https://www.contoso.example",
     "message": "Resubmitting the form -- did not hear back."
   }
 ]

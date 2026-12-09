@@ -131,3 +131,45 @@ def test_prospeo_falls_back_to_company_when_person_mismatches(monkeypatch):
     assert calls == ["/enrich-person", "/enrich-company"]
     assert result.job_title == ""              # mistrusted person data dropped
     assert result.company_name == "Quartzlane"
+
+
+def test_domain_scrape_refuses_private_and_reserved_hosts(monkeypatch):
+    import socket
+
+    from app.enrichment.domain_scrape import public_https_url
+
+    assert public_https_url("127.0.0.1") is None
+    assert public_https_url("169.254.169.254") is None
+    assert public_https_url("localhost") is None
+    assert public_https_url("contoso.example") is None
+    assert public_https_url("metadata.google.internal") is None
+
+    def private_dns(host, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", private_dns)
+    assert public_https_url("secrets.internal.corp") is None
+
+    def public_dns(host, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", public_dns)
+    assert public_https_url("example.org") is None  # reserved documentation host
+    assert public_https_url("contoso.com") == "https://contoso.com/"
+
+
+def test_demo_fixtures_use_reserved_domains_and_say_fictional():
+    import json
+
+    from app import config
+    from app.dedupe import company_domain
+
+    leads = json.loads((config.FIXTURES_DIR / "leads.json").read_text(encoding="utf-8"))
+    enrichment = json.loads((config.FIXTURES_DIR / "enrichment.json").read_text(encoding="utf-8"))
+    for lead in leads:
+        domain = company_domain(lead["email"], lead["website"])
+        if domain:
+            assert domain.endswith(".example"), domain
+    for domain, record in enrichment.items():
+        assert domain.endswith(".example"), domain
+        assert "fictional" in record["company_description"].lower()

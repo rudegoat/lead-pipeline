@@ -291,7 +291,7 @@ class FakeHubSpot:
         self.companies: dict[str, dict] = {}  # id -> {domain, name, properties}
         self.associations: list[tuple[str, str]] = []
         self.owner_assignments: dict[str, str] = {}
-        self.owners = owners or ["alex@example-team.com", "sam@example-team.com"]
+        self.owners = owners or ["alex@example.com", "sam@example.com"]
         self._ids = itertools.count(1)
 
     def ensure_custom_properties(self) -> None:
