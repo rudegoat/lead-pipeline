@@ -3,8 +3,14 @@
 Costs nothing and needs no vendor account, which makes it the safety net
 when paid providers are out of credits. Pulls <title>, meta description,
 and looks for well-known GTM/martech tool mentions as tech signals.
+
+The website field is caller-controlled, so this only fetches public https
+hosts. Private, loopback, link-local, and raw-IP targets are refused.
 """
+import ipaddress
 import re
+import socket
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -26,25 +32,56 @@ _META_DESC_RE = re.compile(
 )
 
 
+_BLOCKED_SUFFIXES = (
+    ".local", ".localhost", ".internal", ".example", ".invalid", ".test",
+    ".home", ".lan", ".example.com", ".example.org", ".example.net",
+)
+_BLOCKED_HOSTS = {"localhost", "0.0.0.0", "example.com", "example.org", "example.net"}
+_MAX_HTML_BYTES = 200_000
+_MAX_REDIRECTS = 2
+
+
+def public_https_url(host: str) -> str | None:
+    """https URL for a public hostname, or None when the target is not safe."""
+    name = (host or "").strip().lower().rstrip(".")
+    if not name or any(ch in name for ch in "/\\@:?#[]"):
+        return None
+    if name in _BLOCKED_HOSTS or name.endswith(_BLOCKED_SUFFIXES):
+        return None
+    try:
+        ipaddress.ip_address(name)
+        return None
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(name, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        return None
+    if not infos:
+        return None
+    for info in infos:
+        ip = ipaddress.ip_address(info[4][0])
+        if not ip.is_global:
+            return None
+    return f"https://{name}/"
+
+
 class DomainScrapeProvider(EnrichmentProvider):
     name = "domain_scrape"
 
     def enrich(self, lead: LeadPayload) -> Enrichment | None:
         domain = company_domain(lead.email, lead.website)
-        if not domain:
+        url = public_https_url(domain)
+        if url is None:
             return None
         try:
-            resp = httpx.get(
-                f"https://{domain}",
-                timeout=config.HTTP_TIMEOUT,
-                follow_redirects=True,
-                headers={"User-Agent": "lead-pipeline/1.0 (+enrichment fallback)"},
-            )
-            resp.raise_for_status()
+            resp = self._fetch(url)
         except httpx.HTTPError as exc:
             raise ProviderError(str(exc)) from exc
+        if resp is None:
+            return None
 
-        html = resp.text[:200_000]
+        html = resp.text[:_MAX_HTML_BYTES]
         title_m = _TITLE_RE.search(html)
         desc_m = _META_DESC_RE.search(html)
         lowered = html.lower()
@@ -60,3 +97,26 @@ class DomainScrapeProvider(EnrichmentProvider):
             company_description=description[:500],
             tech_keywords=signals,
         )
+
+    def _fetch(self, url: str) -> httpx.Response | None:
+        headers = {"User-Agent": "lead-pipeline/1.0 (+enrichment fallback)"}
+        current = url
+        for _ in range(_MAX_REDIRECTS + 1):
+            host = urlparse(current).hostname or ""
+            if urlparse(current).scheme != "https" or public_https_url(host) is None:
+                return None
+            resp = httpx.get(
+                current,
+                timeout=config.HTTP_TIMEOUT,
+                follow_redirects=False,
+                headers=headers,
+            )
+            if resp.status_code in {301, 302, 303, 307, 308}:
+                location = resp.headers.get("location", "")
+                if not location:
+                    return None
+                current = urljoin(current, location)
+                continue
+            resp.raise_for_status()
+            return resp
+        return None

@@ -60,3 +60,6 @@ class PipelineResult(BaseModel):
     owner: str = ""
     enrichment_source: str = "none"
     error: str = ""
+    # False on the default demo path: nothing was sent to HubSpot or Slack.
+    writes_applied: bool = False
+    would_write: list[str] = []

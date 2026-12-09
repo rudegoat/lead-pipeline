@@ -46,12 +46,53 @@ def dead_letter(payload: dict, error: str) -> None:
     log.error("dead-lettered lead %s: %s", payload.get("email"), error)
 
 
-def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) -> PipelineResult:
-    crm = crm or get_crm()
-    router = router or RoundRobin()
+def _would_write(lead: LeadPayload, enrichment, score: int) -> list[str]:
+    """Human-readable preview of the external writes a live run skipped."""
+    company_name = enrichment.company_name or lead.company
+    domain = company_domain(lead.email, lead.website)
+    title = enrichment.job_title or "no title on file"
+    lines = [
+        f"would write: HubSpot contact upsert for {lead.email} "
+        f"({title}, score {score}, source {enrichment.source})",
+    ]
+    if company_name or domain:
+        who = company_name or domain
+        where = f" ({domain})" if domain and domain not in who else ""
+        staff = ""
+        if enrichment.employee_count is not None:
+            shown = enrichment.employee_range or f"{enrichment.employee_count}"
+            staff = f", {shown} employees"
+        industry = f", {enrichment.industry}" if enrichment.industry else ""
+        lines.append(
+            f"would write: HubSpot company upsert for {who}{where}{industry}{staff}")
+    name = f"{lead.first_name} {lead.last_name}".strip() or lead.email
+    lines.append(f"would write: Slack alert for {name} — {score}/100")
+    return lines
 
+
+def _external_writes_allowed(crm) -> bool:
+    """Injected clients and MOCK stay local. Real HubSpot/Slack need the flag."""
+    if crm is not None or config.MOCK:
+        return True
+    return config.writes_enabled()
+
+
+def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) -> PipelineResult:
     enrichment = enrich_lead(lead)          # never raises; worst case source="none"
     score, reasons = score_lead(lead, enrichment)
+
+    if not _external_writes_allowed(crm):
+        return PipelineResult(
+            status="processed",
+            score=score,
+            score_reasons=reasons,
+            enrichment_source=enrichment.source,
+            writes_applied=False,
+            would_write=_would_write(lead, enrichment, score),
+        )
+
+    crm = crm or get_crm()
+    router = router or RoundRobin()
     signals = buying_signals(enrichment)
 
     try:
@@ -130,6 +171,8 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
             score_reasons=reasons,
             owner=owner,
             enrichment_source=enrichment.source,
+            # Mock and injected in-memory clients never reach HubSpot or Slack.
+            writes_applied=not config.MOCK,
         )
     except Exception as exc:  # noqa: BLE001 -- boundary: nothing may escape unlogged
         dead_letter(lead.model_dump(), f"{type(exc).__name__}: {exc}")
