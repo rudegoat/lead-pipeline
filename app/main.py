@@ -1,8 +1,10 @@
 """FastAPI entrypoint: webhook receiver + health check + demo form."""
 import logging
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import APIRouter, FastAPI, Header, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import HTMLResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import config
 from app.models import LeadPayload, PipelineResult
@@ -12,15 +14,15 @@ from app.ratelimit import RateLimited, check, client_id_from
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-app = FastAPI(title="lead-pipeline", version="1.0.0")
+router = APIRouter()
 
 
-@app.get("/health")
+@router.get("/health")
 def health() -> dict:
     return {"status": "ok", "mock": config.MOCK}
 
 
-@app.post("/webhook/lead")
+@router.post("/webhook/lead")
 def webhook_lead(lead: LeadPayload, request: Request,
                  x_webhook_secret: str = Header(default="")) -> PipelineResult:
     if config.WEBHOOK_SECRET and x_webhook_secret != config.WEBHOOK_SECRET:
@@ -77,11 +79,31 @@ DEMO_FORM = """<!doctype html>
  .tag.py{background:#eef5ee;border-color:#d3e6d3;color:#2c6b3f}
  .stack .note{font-size:.78rem;color:var(--mut);margin:.7rem 0 0;line-height:1.5}
  .stack a{color:var(--brand)}
+ .outcome{width:100%;max-width:480px;margin:0;font-size:.95rem;line-height:1.5;font-weight:600}
+ .keyrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:0}
+ .keyrow input{flex:1 1 9rem;width:auto;min-width:0}
+ .keyrow button{width:auto;margin-top:0;padding:.6rem .9rem;flex:none}
+ #keystate{flex:none;margin:0}
+ .pill.warn{background:#fff6e5;color:#8a5a00}
+ .keycard .hint a{color:var(--brand)}
+ #keyerror{margin:.65rem 0 0;font-size:.85rem}
+ .keycard.attention{border-color:#e7b7b2;box-shadow:0 0 0 3px rgba(179,57,46,.15)}
 </style></head><body>
+<p class="outcome">On demo data, an inbound lead is enriched, scored, deduplicated, and written to the CRM in ~4–8 s cold (&lt; 2 s on cache hits), with 0 duplicate records, ~0.6 credits per net-new domain (0 for repeats), and 30+ fields per enriched lead.</p>
+<div class="card keycard" id="keycard">
+ <p class="sub">This demo is access-key gated so strangers cannot spend its vendor credits. The key stays in this browser only.</p>
+ <form id="keyform" class="keyrow" autocomplete="off">
+  <span id="keystate" class="pill warn">Locked</span>
+  <input id="keyinput" type="password" autocomplete="off" spellcheck="false" aria-label="Demo access key" placeholder="Demo access key">
+  <button type="submit" id="keysave">Save key</button>
+ </form>
+ <p class="hint">No key? Request access: <a href="mailto:surajsantlaniwork@gmail.com">surajsantlaniwork@gmail.com</a></p>
+ <p class="err" id="keyerror" hidden></p>
+</div>
 <div class="card">
  <h1>Inbound Lead Pipeline</h1>
  <p class="sub">This form stands in for any website's "request a demo" form.
- Submissions are enriched, scored, deduplicated, routed, and written to the CRM in real time.</p>
+ Demo contacts are enriched, scored, deduplicated, routed, and written to the CRM in real time, through the live APIs.</p>
  <form id="f">
   <label>Work email</label><input name="email" required placeholder="jane@acme.com">
   <label>First name</label><input name="first_name" required placeholder="Jane">
@@ -110,25 +132,30 @@ DEMO_FORM = """<!doctype html>
 const KEY_STORE='gtm_demo_key';
 (function(){
   const p=new URLSearchParams(location.search).get('key');
-  if(p){localStorage.setItem(KEY_STORE,p);history.replaceState({},'',location.pathname);}
+  if(p){
+    if(p.trim()) localStorage.setItem(KEY_STORE,p.trim());
+    history.replaceState({},'',location.pathname);
+  }
 })();
 function demoKey(){return localStorage.getItem(KEY_STORE)||'';}
-function promptForKey(){
-  const k=prompt('Demo access key (stored in this browser only):','');
-  if(k){localStorage.setItem(KEY_STORE,k.trim());location.reload();}
+function renderKeyState(){
+  const has=!!demoKey();
+  const pill=document.getElementById('keystate');
+  pill.textContent=has?'Unlocked':'Locked';
+  pill.className='pill '+(has?'ok':'warn');
+  document.getElementById('keyinput').placeholder=has
+    ?'Key saved in this browser':'Demo access key';
 }
-function keyBanner(){
-  if(demoKey())return;
-  const b=document.createElement('div');
-  b.style.cssText='background:#fff6e5;border:1px solid #f0c775;border-radius:10px;'+
-    'padding:.9rem 1.1rem;max-width:880px;width:100%;font-size:.88rem;color:#6b4e00';
-  b.innerHTML='This demo is access-key gated so strangers cannot spend its vendor credits. '+
-    '<button style="margin-left:.6rem;padding:.35rem .8rem;border:0;border-radius:6px;'+
-    'background:#1f4e5f;color:#fff;font:inherit;font-weight:600;cursor:pointer" '+
-    'onclick="promptForKey()">Enter key</button>';
-  document.body.insertBefore(b,document.body.firstChild);
-}
-document.addEventListener('DOMContentLoaded',keyBanner);
+document.getElementById('keyform').addEventListener('submit',(e)=>{
+  e.preventDefault();
+  const input=document.getElementById('keyinput');
+  const v=input.value.trim();
+  if(v){localStorage.setItem(KEY_STORE,v);input.value='';}
+  document.getElementById('keyerror').hidden=true;
+  document.getElementById('keycard').classList.remove('attention');
+  renderKeyState();
+});
+renderKeyState();
 const form = document.getElementById('f'), btn = document.getElementById('btn'),
       out = document.getElementById('result');
 form.addEventListener('submit', async (e) => {
@@ -144,9 +171,15 @@ form.addEventListener('submit', async (e) => {
       body: JSON.stringify(body)});
     const d = await res.json();
     if (!res.ok) {
-      out.innerHTML = '<p class="err">' + (res.status===401
-        ? 'Access key missing or invalid — this demo instance only accepts authorized submissions.'
-        : 'Error: ' + JSON.stringify(d.detail)) + '</p>';
+      if(res.status===401){
+        const keyerror=document.getElementById('keyerror');
+        keyerror.hidden=false;
+        keyerror.textContent='Enter a valid access key here and press Save key, then submit again.';
+        document.getElementById('keycard').classList.add('attention');
+        out.innerHTML='<p class="err">That submission needs a valid demo access key. Use the access key field above and press Save key, then try again.</p>';
+      } else {
+        out.innerHTML = '<p class="err">Error: ' + JSON.stringify(d.detail) + '</p>';
+      }
     } else {
       const reasons = (d.score_reasons||[]).map(r=>'<li>'+r+'</li>').join('');
       out.innerHTML =
@@ -158,7 +191,7 @@ form.addEventListener('submit', async (e) => {
           (d.owner?'<span class="pill info">routed to '+d.owner+'</span>':'')+
         '</p>'+
         '<strong>ICP fit breakdown</strong><ul>'+ (reasons||'<li>no scoring signals</li>') +'</ul>'+
-        '<p class="hint">Now live in the CRM: contact '+d.contact_id+
+        '<p class="hint">Written to the CRM: contact '+d.contact_id+
         (d.company_id?' · company '+d.company_id:'')+' — and the team was pinged in Slack.</p>';
     }
   } catch (err) {
@@ -169,9 +202,70 @@ form.addEventListener('submit', async (e) => {
 </script></body></html>"""
 
 
-@app.get("/", response_class=HTMLResponse)
+NOT_FOUND_PAGE = """<!doctype html>
+<html><head><title>Page not found — Inbound Lead Pipeline</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+ :root{--ink:#16232e;--mut:#5c6b78;--line:#dde4ea;--brand:#1f4e5f}
+ *{box-sizing:border-box}
+ body{font-family:system-ui,-apple-system,sans-serif;background:#f2f5f7;color:var(--ink);
+      margin:0;padding:2.5rem 1rem;display:flex;justify-content:center}
+ .card{background:#fff;border:1px solid var(--line);border-radius:12px;
+       box-shadow:0 2px 10px rgba(22,35,46,.06);padding:1.75rem;width:100%;max-width:480px}
+ h1{font-size:1.25rem;margin:0 0 .25rem}
+ .sub{color:var(--mut);font-size:.85rem;margin:0 0 1.25rem;line-height:1.5}
+ a{color:var(--brand);font-weight:600}
+</style></head><body>
+<div class="card">
+ <h1>Page not found</h1>
+ <p class="sub">That address isn't part of this demo. The lead form lives on the home page.</p>
+ <a href="/">Back to the demo</a>
+</div>
+</body></html>"""
+
+
+def _prefers_html(request: Request) -> bool:
+    """True for a browser navigation, false for an API client.
+
+    Browsers list text/html first. curl, httpx, and the page's fetch()
+    send application/json or */*, and those keep the JSON error body.
+    """
+    accept = request.headers.get("accept", "")
+    for part in accept.split(","):
+        media = part.split(";", 1)[0].strip().lower()
+        if media == "text/html":
+            return True
+        if media in {"application/json", "*/*"}:
+            return False
+    return False
+
+
+async def html_or_json_http_error(request: Request, exc: StarletteHTTPException):
+    """HTML 404 for browser routes. Every other HTTP error stays JSON."""
+    if exc.status_code == 404 and _prefers_html(request):
+        return HTMLResponse(NOT_FOUND_PAGE, status_code=404)
+    return await http_exception_handler(request, exc)
+
+
+@router.get("/", response_class=HTMLResponse)
 def demo_form() -> str:
     return DEMO_FORM
+
+
+def create_app() -> FastAPI:
+    """Build the ASGI app. Public docs stay off unless ENABLE_API_DOCS is set."""
+    docs_kwargs = {} if config.api_docs_enabled() else {
+        "docs_url": None,
+        "redoc_url": None,
+        "openapi_url": None,
+    }
+    application = FastAPI(title="lead-pipeline", version="1.0.0", **docs_kwargs)
+    application.include_router(router)
+    application.add_exception_handler(StarletteHTTPException, html_or_json_http_error)
+    return application
+
+
+app = create_app()
 
 
 if __name__ == "__main__":

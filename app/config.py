@@ -29,6 +29,12 @@ SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 # header -- protects the deployed instance's vendor credits from strangers.
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 
+
+def api_docs_enabled() -> bool:
+    """Public Swagger, ReDoc, and /openapi.json. Off unless explicitly enabled."""
+    return _flag("ENABLE_API_DOCS")
+
+
 HUBSPOT_BASE_URL = os.getenv("HUBSPOT_BASE_URL", "https://api.hubapi.com")
 PROSPEO_BASE_URL = os.getenv("PROSPEO_BASE_URL", "https://api.prospeo.io")
 
