@@ -63,6 +63,11 @@ def walkthrough_video():
     return _static_file("walkthrough.mp4", "video/mp4")
 
 
+@router.head("/walkthrough.mp4", include_in_schema=False)
+def walkthrough_video_head():
+    return _static_file("walkthrough.mp4", "video/mp4")
+
+
 @router.get("/walkthrough-poster.png")
 def walkthrough_poster():
     return _static_file("walkthrough-poster.png", "image/png")
