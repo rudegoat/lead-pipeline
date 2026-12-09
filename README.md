@@ -2,9 +2,9 @@
 
 [![ci](https://github.com/rudegoat/lead-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/rudegoat/lead-pipeline/actions/workflows/ci.yml)
 
-Inbound lead automation, deployed and live: webhook → person + company enrichment waterfall → intent-aware ICP scoring → dedupe → idempotent CRM upsert → owner routing → Slack alert.
+Inbound lead automation, live demo on demo data against real APIs: webhook → person + company enrichment waterfall → intent-aware ICP scoring → dedupe → idempotent CRM upsert → owner routing → Slack alert.
 
-> 🌐 **Live instance:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` is public; the demo form is access-key gated so strangers can't spend its vendor credits.
+> 🌐 **Live demo instance on demo data:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` is public; the demo form is access-key gated so strangers can't spend its vendor credits. Contacts are invented seed data; enrichment, CRM, and Slack calls use real APIs.
 >
 > 🎥 **2-minute demo:** _Loom link coming soon_
 
@@ -66,7 +66,7 @@ git clone https://github.com/rudegoat/lead-pipeline
 cd lead-pipeline
 python -m venv .venv && . .venv/Scripts/activate   # Windows; use bin/activate elsewhere
 pip install -r requirements.txt
-pytest -q                                          # 48 tests, all offline
+pytest -q                                          # 54 tests, all offline
 MOCK=true python -m app.main                       # demo on bundled fixture data
 ```
 
@@ -88,6 +88,7 @@ npx vercel deploy      # or your own serverless host
 | `SLACK_WEBHOOK_URL` | Lead alerts |
 | `WEBHOOK_SECRET` | Gates the webhook; the demo page stores it per browser |
 | `MOCK` | `true` = fixtures only, no network, no keys |
+| `ENABLE_API_DOCS` | `true` exposes `/docs`, `/redoc`, and `/openapi.json`; hidden when unset |
 | `STATE_DIR` / `DEAD_LETTER_PATH` | Override for read-only filesystems (`/tmp` on Vercel) |
 
 Custom properties bootstrap themselves on first run — no manual CRM setup.
@@ -100,7 +101,7 @@ Custom properties bootstrap themselves on first run — no manual CRM setup.
 
 ## Tests
 
-48 tests, concentrated on what actually breaks in production:
+54 tests, concentrated on the failures that show up against live APIs:
 
 - **Dedupe:** naming variants match, different companies don't, legal suffixes strip only at word end.
 - **Idempotency:** same payload twice → one contact, one company, same IDs; owners don't reshuffle.
@@ -109,7 +110,7 @@ Custom properties bootstrap themselves on first run — no manual CRM setup.
 - **Failure paths:** CRM outage → dead letter with full payload; unenrichable lead still reaches the CRM; cached domains never re-hit providers.
 - **Spec drift:** the ICP doc and the code must agree.
 
-## Observed metrics (production instance)
+## Observed metrics (live demo instance on demo data)
 
 - End-to-end processing: **~4–8 s** cold, **< 2 s** on cache hits.
 - Duplicate records across repeated submissions: **0**.
