@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+from app.websites import normalize_website
 
 
 class LeadPayload(BaseModel):
@@ -10,6 +12,13 @@ class LeadPayload(BaseModel):
     company: str = Field(default="", max_length=200)
     website: str = Field(default="", max_length=300)
     message: str = Field(default="", max_length=5000)
+
+    @field_validator("website", mode="before")
+    @classmethod
+    def _website(cls, value: object) -> str:
+        if value is None:
+            return ""
+        return normalize_website(str(value))
 
 
 class Enrichment(BaseModel):
@@ -63,3 +72,7 @@ class PipelineResult(BaseModel):
     # False on the default demo path: nothing was sent to HubSpot or Slack.
     writes_applied: bool = False
     would_write: list[str] = []
+    # Public fields from enrichment, so a live run can show what was read.
+    company_name: str = ""
+    company_description: str = ""
+    tech_keywords: list[str] = []

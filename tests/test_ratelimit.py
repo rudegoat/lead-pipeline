@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app import ratelimit
-from app.ratelimit import RateLimited, check, client_id_from
+from app.ratelimit import RateLimited, check, check_visitor, client_id_from
 
 
 @pytest.fixture(autouse=True)
@@ -68,6 +68,21 @@ def test_rejected_hour_does_not_consume_the_daily_cap(monkeypatch):
     with pytest.raises(RateLimited) as exc:
         check("3.3.3.3")
     assert exc.value.scope == "day"
+
+
+def test_visitor_budget_does_not_spend_the_owner_daily_cap(monkeypatch):
+    monkeypatch.setattr(ratelimit, "byok_hourly_limit", lambda: 2)
+    monkeypatch.setattr(ratelimit, "daily_cap", lambda: 1)
+    check_visitor("1.1.1.1")
+    check_visitor("1.1.1.1")
+    with pytest.raises(RateLimited) as exc:
+        check_visitor("1.1.1.1")
+    assert exc.value.scope == "hour"
+    assert "2 live runs per hour" in str(exc.value)
+    check("2.2.2.2")
+    with pytest.raises(RateLimited) as daily:
+        check("3.3.3.3")
+    assert daily.value.scope == "day"
 
 
 def test_client_id_prefers_forwarded_header():

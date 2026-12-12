@@ -4,7 +4,7 @@
 
 Inbound lead automation, live demo on demo data against real APIs: webhook → person + company enrichment waterfall → intent-aware ICP scoring → dedupe → idempotent CRM upsert → owner routing → Slack alert.
 
-> 🌐 **Live demo instance on demo data:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` and the sample-results tab are public. A live run is access-key gated and rate limited so a shared key cannot drain vendor credits. Sample companies are fictional. Enrichment can call real providers; HubSpot creates and Slack posts stay off unless `ENABLE_WRITES=true`.
+> 🌐 **Live demo instance on demo data:** [lead-pipeline-one.vercel.app](https://lead-pipeline-one.vercel.app) — `/health` and the sample-results tab are public. Sample rows are a real homepage scrape from 12 December 2026; the sender on those rows is synthetic. A live run accepts a bare domain. Leave the access key blank to read the public homepage only, send your own Prospeo or AI-Ark key, or use a demo access key for the server's provider accounts. HubSpot creates and Slack posts stay off unless `ENABLE_WRITES=true`.
 >
 > 🎥 **2-minute demo:** _Loom link coming soon_
 
@@ -72,7 +72,7 @@ pytest -q                                          # offline; no API keys
 MOCK=true python -m app.main                       # demo on bundled fixture data
 ```
 
-Open http://127.0.0.1:8000 → submit the form → the result card shows enrichment source, score with reasons, dedupe outcome and owner. Mock Slack alerts land in `.state/slack_log.jsonl`. All fixture data is invented.
+Open http://127.0.0.1:8000 → submit the form → the result card shows enrichment source, score with reasons, dedupe outcome and owner. Mock Slack alerts land in `.state/slack_log.jsonl`. The mock fixtures in `fixtures/leads.json` are fictional companies on `.example` domains. The public sample (`fixtures/sample_results.json`) is a real homepage scrape.
 
 ## Real mode / deploy your own
 
@@ -92,10 +92,11 @@ npx vercel deploy      # or your own serverless host
 | `MOCK` | `true` = fixtures only, no network, no keys |
 | `ENABLE_API_DOCS` | `true` exposes `/docs`, `/redoc`, and `/openapi.json`; hidden when unset |
 | `ENABLE_WRITES` | `true` allows HubSpot creates/updates and Slack posts. Off by default |
-| `DEMO_RATE_PER_HOUR` | Live runs per IP per hour. Default 5 |
-| `DEMO_DAILY_CAP` | Live runs per UTC day across all visitors. Default 40 |
+| `DEMO_RATE_PER_HOUR` | Demo-access-key runs per IP per hour. Default 5. These use the server's provider keys |
+| `DEMO_DAILY_CAP` | Demo-access-key runs per UTC day across all visitors. Default 40 |
+| `DEMO_BYOK_RATE_PER_HOUR` | Own-key runs, and homepage-only runs with no key, per IP per hour. Default 20. They do not use the server's provider keys |
 | `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` | Optional shared counters. Without them, each serverless instance counts in memory |
-| `DEMO_MAX_BODY_BYTES` | Max webhook body. Default 16384. There is no LLM call, so there is no max-token setting |
+| `DEMO_MAX_BODY_BYTES` | Max webhook body. Default 16384. Visitor provider keys are capped at 256 characters. There is no LLM call, so there is no max-token setting |
 | `STATE_DIR` / `DEAD_LETTER_PATH` | Override for read-only filesystems (`/tmp` on Vercel) |
 
 Custom properties bootstrap themselves on the first run with `ENABLE_WRITES=true` — no manual CRM setup. With writes off, that bootstrap does not run.
@@ -108,7 +109,7 @@ Custom properties bootstrap themselves on the first run with `ENABLE_WRITES=true
 
 ## Tests
 
-67 tests, concentrated on the failures that show up against live APIs:
+90 tests, concentrated on the failures that show up against live APIs:
 
 - **Dedupe:** naming variants match, different companies don't, legal suffixes strip only at word end.
 - **Idempotency:** same payload twice → one contact, one company, same IDs; owners don't reshuffle.
@@ -123,7 +124,7 @@ Custom properties bootstrap themselves on the first run with `ENABLE_WRITES=true
 - Duplicate records across repeated submissions: **0**.
 - Enrichment spend: **~0.6 credits per net-new domain, 0 for repeats**.
 - Fields written per enriched lead: **30+** across contact and company.
-- Rate limiting: 5 live runs per IP per hour and 40 per UTC day across all visitors, 429 with `Retry-After`. In-memory per instance unless Upstash Redis is configured.
+- Rate limiting: a demo access key allows 5 live runs per IP per hour and 40 per UTC day across all visitors. An own-key run, or a homepage-only run with no key, allows 20 per IP per hour and does not spend that daily cap. 429 with `Retry-After`. In-memory per instance unless Upstash Redis is configured.
 
 ## Tools and APIs used
 

@@ -52,3 +52,7 @@ HTTP_TIMEOUT = float(os.getenv("HTTP_TIMEOUT", "15"))
 # Hard cap on a webhook body. Field limits on LeadPayload are the second line.
 # This service does not call an LLM, so there is no max_tokens knob to set.
 MAX_BODY_BYTES = int(os.getenv("DEMO_MAX_BODY_BYTES", "16384"))
+
+# Visitor provider keys arrive on one request and are never stored. The cap
+# rejects an unbounded header before it can reach a log line or a vendor.
+MAX_PROVIDER_KEY_CHARS = 256

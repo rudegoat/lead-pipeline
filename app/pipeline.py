@@ -18,6 +18,7 @@ from app.models import LeadPayload, PipelineResult
 from app.routing import RoundRobin
 from app.scoring import buying_signals, score_lead
 from app.slack import send_lead_alert
+from app.visitor_keys import redact
 
 log = logging.getLogger(__name__)
 
@@ -35,15 +36,16 @@ def get_crm():
 
 
 def dead_letter(payload: dict, error: str) -> None:
+    safe_error = redact(error)
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
-        "error": error,
+        "error": safe_error,
         "payload": payload,
     }
     config.DEAD_LETTER_PATH.parent.mkdir(parents=True, exist_ok=True)
     with open(config.DEAD_LETTER_PATH, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
-    log.error("dead-lettered lead %s: %s", payload.get("email"), error)
+    log.error("dead-lettered lead %s: %s", payload.get("email"), safe_error)
 
 
 def _would_write(lead: LeadPayload, enrichment, score: int) -> list[str]:
@@ -70,6 +72,14 @@ def _would_write(lead: LeadPayload, enrichment, score: int) -> list[str]:
     return lines
 
 
+def _seen(enrichment) -> dict:
+    return {
+        "company_name": enrichment.company_name,
+        "company_description": enrichment.company_description,
+        "tech_keywords": list(enrichment.tech_keywords),
+    }
+
+
 def _external_writes_allowed(crm) -> bool:
     """Injected clients and MOCK stay local. Real HubSpot/Slack need the flag."""
     if crm is not None or config.MOCK:
@@ -89,6 +99,7 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
             enrichment_source=enrichment.source,
             writes_applied=False,
             would_write=_would_write(lead, enrichment, score),
+            **_seen(enrichment),
         )
 
     crm = crm or get_crm()
@@ -173,9 +184,11 @@ def process_lead(lead: LeadPayload, crm=None, router: RoundRobin | None = None) 
             enrichment_source=enrichment.source,
             # Mock and injected in-memory clients never reach HubSpot or Slack.
             writes_applied=not config.MOCK,
+            **_seen(enrichment),
         )
     except Exception as exc:  # noqa: BLE001 -- boundary: nothing may escape unlogged
         dead_letter(lead.model_dump(), f"{type(exc).__name__}: {exc}")
         return PipelineResult(status="dead_letter", score=score,
                               enrichment_source=enrichment.source,
-                              error=str(exc))
+                              error=str(exc),
+                              **_seen(enrichment))
