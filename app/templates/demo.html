@@ -196,12 +196,15 @@
     background: #fff;
   }
   .pill.ok { color: #065F46; background: #ECFDF5; border-color: #A7F3D0; }
-  .pill.info { color: #3730A3; background: #EEF2FF; border-color: #C7D2FE; }
+  .pill.info {
+    color: #3730A3; background: #EEF2FF; border-color: #C7D2FE;
+    font-style: normal; font-size: 13px; line-height: 20px; white-space: nowrap;
+  }
   .pill.warn { color: #92400E; background: #FFFBEB; border-color: #FDE68A; }
   .meta { display: flex; flex-wrap: wrap; gap: 8px; }
   .score { font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -.03em; }
   .score small { font-size: 14px; line-height: 22px; color: var(--muted); font-weight: 500; letter-spacing: 0; }
-  .result { display: flex; flex-direction: column; gap: 12px; }
+  .result { display: flex; flex-direction: column; gap: 12px; margin-top: 24px; }
   .sk { height: 14px; border-radius: 6px;
     background: linear-gradient(90deg, #F3F4F6 25%, #E5E7EB 37%, #F3F4F6 63%);
     background-size: 400% 100%; animation: shimmer 1.2s ease infinite; }
