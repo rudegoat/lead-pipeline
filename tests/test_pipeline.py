@@ -59,7 +59,7 @@ def test_crm_failure_lands_in_dead_letter(tmp_path, monkeypatch):
 def test_sample_results_match_a_fresh_pipeline_run(tmp_path, monkeypatch):
     """The committed sample is the pipeline's own output, not a hand-written score."""
     monkeypatch.setattr(config, "MOCK", True)
-    saved = json.loads((config.FIXTURES_DIR / "sample_results.json").read_text(encoding="utf-8"))
+    saved = json.loads((config.FIXTURES_DIR / "scoring_sample.json").read_text(encoding="utf-8"))
     leads = json.loads((config.FIXTURES_DIR / "leads.json").read_text(encoding="utf-8"))
     crm = FakeHubSpot()
     router = RoundRobin(state_path=tmp_path / "rr.json")
@@ -154,3 +154,29 @@ def test_dead_letter_appends(tmp_path, monkeypatch):
     dead_letter({"email": "a@b.com"}, "boom")
     dead_letter({"email": "c@d.com"}, "boom2")
     assert len((tmp_path / "dl.jsonl").read_text().splitlines()) == 2
+
+
+def test_public_sample_scores_come_from_the_scorer():
+    """The page fixture is a saved scrape, re-scored rather than hand-written."""
+    from app.models import Enrichment
+    from app.scoring import score_lead
+
+    saved = json.loads((config.FIXTURES_DIR / "sample_results.json").read_text(encoding="utf-8"))
+    assert saved["label"] == "Real run on 12 December 2026"
+    assert saved["runs"]
+    for row in saved["runs"]:
+        lead = LeadPayload(
+            email=row["email"],
+            first_name=row["first_name"],
+            last_name=row.get("last_name", ""),
+            website=row["website"],
+            message=row["message"],
+        )
+        enrichment = Enrichment(**row["enrichment"])
+        score, reasons = score_lead(lead, enrichment)
+        assert score == row["score"]
+        assert reasons == row["score_reasons"]
+        assert enrichment.source == "domain_scrape"
+        assert row["sender"] == "synthetic"
+        assert row["email"].endswith("@example.com")
+        assert row["company_description"]

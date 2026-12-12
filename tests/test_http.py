@@ -58,23 +58,35 @@ def test_homepage_states_demo_outcome_and_key_field():
     html = TestClient(app).get("/").text
     assert "prompt(" not in html
     assert 'id="keyinput"' in html
-    assert 'id="keysave"' in html
-    assert "Save key" in html
-    assert "No key? Request access:" in html
+    assert 'id="remember"' in html
+    assert "Remember on this device" in html
+    assert "Use your own keys" in html
+    assert 'id="prospeo-key"' in html
+    assert 'id="aiark-key"' in html
+    assert "app.prospeo.io/api" in html
+    assert "app.ai-ark.com/settings/api-management/dashboard" in html
     assert 'href="mailto:surajsantlaniwork@gmail.com"' in html
     assert "gtm_demo_key" in html
     assert "localStorage" in html
-    assert ">Locked<" in html
-    assert "Unlocked" in html
-    assert "demo data" in html.lower()
+    assert 'type="text"' in html
+    assert 'inputmode="url"' in html
+    assert 'type="url"' not in html
+    assert 'value="contenttorque.com"' in html
+    assert "Try it live" in html
+    assert 'href="#demo"' in html
+    assert 'href="#walkthrough"' in html
+    assert 'id="tab-live"' in html
+    assert html.index('id="tab-live"') < html.index('id="tab-sample"')
+    assert 'class="shell' in html
     assert "~4–8 s" in html
     assert "&lt; 2 s" in html
-    assert "0 duplicate records" in html
-    assert "~0.6 credits" in html
+    assert "~0.6" in html
     assert "30+" in html
     assert "production" not in html.lower()
     assert "Access key missing or invalid" not in html
-    assert "access key field above" in html
+    assert "not stored on the server" in html
+    assert "padding: 48px 0" not in html
+    assert "[hidden] { display: none !important; }" in html
 
 
 def test_readme_does_not_overclaim_production():
@@ -206,13 +218,18 @@ def test_sample_results_are_public_and_walkthrough_is_served():
     assert "playsinline" in html
     assert "controls" in html
     assert 'id="tab-sample"' in html
-    assert 'aria-selected="true"' in html
+    assert 'id="tab-live"' in html
+    live = html.split('id="tab-live"', 1)[1].split(">", 1)[0]
+    assert 'aria-selected="true"' in live
     sample = client.get("/sample-results", headers={"Accept": "application/json"})
     assert sample.status_code == 200
     payload = sample.json()
-    assert payload["summary"]["submissions"] == 6
-    assert payload["summary"]["contacts"] == 5
-    assert "fictional" in payload["disclaimer"].lower() or "sample" in payload["disclaimer"].lower()
+    assert payload["label"] == "Real run on 12 December 2026"
+    assert payload["summary"]["submissions"] == 3
+    assert "real run" in payload["disclaimer"].lower()
+    assert "synthetic" in payload["disclaimer"].lower()
+    assert "Contoso" not in sample.text
+    assert any(row["website"] == "https://contenttorque.com" for row in payload["runs"])
     video = client.get("/walkthrough.mp4")
     assert video.status_code == 200
     assert video.headers["content-type"].startswith("video/mp4")
@@ -221,3 +238,165 @@ def test_sample_results_are_public_and_walkthrough_is_served():
     assert poster.status_code == 200
     assert poster.headers["content-type"].startswith("image/png")
     assert "autoplay" not in html
+
+
+def test_bare_domain_is_normalized_before_the_pipeline(monkeypatch):
+    from app.models import PipelineResult
+
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr("app.main.check_visitor", lambda client_id: None)
+    captured = {}
+
+    def fake(lead):
+        captured["website"] = lead.website
+        return PipelineResult(status="processed", score=15, enrichment_source="domain_scrape",
+                              company_name="Content Torque", writes_applied=False,
+                              would_write=["would write: Slack alert for Sample — 15/100"])
+
+    monkeypatch.setattr("app.main.process_lead", fake)
+    res = TestClient(app).post(
+        "/webhook/lead",
+        json={
+            "email": "sample.sender@example.com",
+            "first_name": "Sample",
+            "website": "www.contenttorque.com/pricing",
+            "message": "We would like a demo.",
+        },
+        headers={"Accept": "application/json"},
+    )
+    assert res.status_code == 200
+    assert captured["website"] == "https://contenttorque.com"
+    assert res.json()["company_name"] == "Content Torque"
+
+
+def test_invalid_website_is_a_friendly_422(monkeypatch):
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    called = []
+    monkeypatch.setattr("app.main.process_lead", lambda lead: called.append(lead))
+    res = TestClient(app).post(
+        "/webhook/lead",
+        json={"email": "sample.sender@example.com", "first_name": "Sample", "website": "not a url"},
+        headers={"Accept": "application/json"},
+    )
+    assert res.status_code == 422
+    assert res.json()["detail"] == "Enter a domain like contenttorque.com, or a full URL."
+    assert called == []
+    assert "traceback" not in res.text.lower()
+
+
+def test_missing_key_scrapes_without_owner_keys(monkeypatch, caplog, tmp_path):
+    from app.enrichment import cache
+    from app.models import Enrichment
+
+    monkeypatch.setattr(cache, "CACHE_PATH", tmp_path / "cache.json")
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr(config, "MOCK", False)
+    monkeypatch.setattr(config, "PROSPEO_API_KEY", "owner-prospeo-secret")
+    monkeypatch.setattr(config, "AIARK_API_KEY", "owner-aiark-secret")
+    monkeypatch.setattr("app.main.check_visitor", lambda client_id: None)
+    seen = []
+
+    class Spy:
+        name = "spy"
+
+        def __init__(self, api_key, base_url=""):
+            seen.append(api_key)
+            self.api_key = api_key
+
+        @property
+        def configured(self):
+            return bool(self.api_key)
+
+        def enrich(self, lead):
+            raise AssertionError("owner provider was called")
+
+    monkeypatch.setattr("app.enrichment.AIArkProvider", Spy)
+    monkeypatch.setattr("app.enrichment.ProspeoProvider", Spy)
+    monkeypatch.setattr(
+        "app.enrichment.DomainScrapeProvider.enrich",
+        lambda self, lead: Enrichment(
+            source="domain_scrape",
+            company_name="Content Torque",
+            company_description="From the homepage.",
+        ),
+    )
+    res = TestClient(app).post(
+        "/webhook/lead",
+        json={"email": "sample.sender@example.com", "first_name": "Sample", "website": "contenttorque.com"},
+        headers={"Accept": "application/json"},
+    )
+    assert res.status_code == 200
+    assert res.json()["enrichment_source"] == "domain_scrape"
+    assert "owner-prospeo-secret" not in seen
+    assert "owner-aiark-secret" not in seen
+    assert "owner-prospeo-secret" not in res.text
+
+
+def test_visitor_keys_replace_owner_keys_and_are_not_logged(monkeypatch, caplog, tmp_path):
+    import logging
+
+    from app.enrichment import cache
+    from app.models import Enrichment
+
+    monkeypatch.setattr(cache, "CACHE_PATH", tmp_path / "cache.json")
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr(config, "MOCK", False)
+    monkeypatch.setattr(config, "PROSPEO_API_KEY", "owner-prospeo-secret")
+    monkeypatch.setattr(config, "AIARK_API_KEY", "owner-aiark-secret")
+    monkeypatch.setattr("app.main.check_visitor", lambda client_id: None)
+    seen = []
+
+    class Spy:
+        name = "spy"
+
+        def __init__(self, api_key, base_url=""):
+            seen.append(api_key)
+            self.api_key = api_key
+
+        @property
+        def configured(self):
+            return bool(self.api_key)
+
+        def enrich(self, lead):
+            from app.enrichment.base import ProviderError
+            raise ProviderError(f"vendor rejected {self.api_key}")
+
+    monkeypatch.setattr("app.enrichment.AIArkProvider", Spy)
+    monkeypatch.setattr("app.enrichment.ProspeoProvider", Spy)
+    monkeypatch.setattr(
+        "app.enrichment.DomainScrapeProvider.enrich",
+        lambda self, lead: Enrichment(source="domain_scrape", company_name="Content Torque"),
+    )
+    secret = "visitor-prospeo-SHOULD-NOT-LOG"
+    with caplog.at_level(logging.WARNING):
+        res = TestClient(app).post(
+            "/webhook/lead",
+            json={
+                "email": "sample.sender@example.com",
+                "first_name": "Sample",
+                "website": "contenttorque.com",
+                "provider_keys": {"prospeo": secret},
+            },
+            headers={"Accept": "application/json", "X-Webhook-Secret": "sekrit"},
+        )
+    assert res.status_code == 200
+    assert secret in seen
+    assert "owner-prospeo-secret" not in seen
+    assert secret not in res.text
+    assert secret not in caplog.text
+    assert "[redacted]" in caplog.text
+
+
+def test_own_key_header_wins_and_a_long_key_is_rejected(monkeypatch):
+    monkeypatch.setattr(config, "WEBHOOK_SECRET", "sekrit")
+    monkeypatch.setattr("app.main.check", lambda client_id: (_ for _ in ()).throw(AssertionError("owner budget")))
+    monkeypatch.setattr("app.main.process_lead", lambda lead: (_ for _ in ()).throw(AssertionError("ran")))
+    huge = "k" * 300
+    res = TestClient(app).post(
+        "/webhook/lead",
+        json={"email": "sample.sender@example.com", "first_name": "Sample"},
+        headers={"X-Prospeo-Key": huge, "Accept": "application/json"},
+    )
+    assert res.status_code == 422
+    assert huge not in res.text
+    assert "Paste the key only" in res.json()["detail"]

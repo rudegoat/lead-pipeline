@@ -13,10 +13,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import config
 from app.models import LeadPayload, PipelineResult
 from app.pipeline import process_lead
-from app.ratelimit import RateLimited, check, client_id_from, daily_cap, hourly_limit
+from app.ratelimit import (RateLimited, byok_hourly_limit, check, check_visitor,
+                           client_id_from, daily_cap, hourly_limit)
+from app.visitor_keys import VisitorKeys, reset_visitor_keys, set_visitor_keys
+from app.websites import WEBSITE_ERROR
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# httpx logs the request line at INFO and can include headers at DEBUG.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 router = APIRouter()
 _TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -28,7 +34,8 @@ def _render(name: str) -> str:
     raw = (_TEMPLATES / name).read_text(encoding="utf-8")
     return (raw
             .replace("__HOURLY_LIMIT__", str(hourly_limit()))
-            .replace("__DAILY_CAP__", str(daily_cap())))
+            .replace("__DAILY_CAP__", str(daily_cap()))
+            .replace("__BYOK_LIMIT__", str(byok_hourly_limit())))
 
 
 def _secret_ok(provided: str) -> bool:
@@ -73,28 +80,75 @@ def walkthrough_poster():
     return _static_file("walkthrough-poster.png", "image/png")
 
 
+def _read_key(raw: str) -> str:
+    """A provider key from a header or body. Never echoed back."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if len(text) > config.MAX_PROVIDER_KEY_CHARS or any(ch in text for ch in "\r\n\x00"):
+        raise HTTPException(
+            status_code=422,
+            detail="That API key could not be read. Paste the key only.",
+        )
+    return text
+
+
+def _keys_from_headers(request: Request) -> VisitorKeys:
+    return VisitorKeys(
+        prospeo=_read_key(request.headers.get("x-prospeo-key", "")),
+        aiark=_read_key(request.headers.get("x-aiark-key", "")),
+    )
+
+
+def _authorize(request: Request) -> tuple[str, VisitorKeys]:
+    """Choose owner keys or the caller's keys before the body is parsed.
+
+    Owner mode uses the server's env keys. It runs for a valid demo access
+    key, and for local development when no access key is configured.
+
+    Visitor mode never reads those env keys. It runs when the caller sends
+    a Prospeo or AI-Ark key, and when the access key is left off so the run
+    can scrape the public homepage only. A wrong access key is rejected
+    here, before the body is read, unless the caller also sent their own key.
+    """
+    visitor = _keys_from_headers(request)
+    provided = request.headers.get("x-webhook-secret")
+    supplied = bool(provided)
+    secret_configured = bool(config.WEBHOOK_SECRET)
+
+    if supplied and not visitor.any() and not _secret_ok(provided or ""):
+        raise HTTPException(status_code=401, detail="invalid webhook secret")
+
+    owner_allowed = (not secret_configured) or (supplied and _secret_ok(provided or ""))
+    if visitor.any() or not owner_allowed:
+        return "visitor", visitor
+    return "owner", VisitorKeys()
+
+
+def _keys_from_body(payload: dict, visitor: VisitorKeys) -> VisitorKeys:
+    """Own keys may also arrive in provider_keys. They are removed here."""
+    extra = payload.pop("provider_keys", None)
+    payload.pop("prospeo_api_key", None)
+    payload.pop("aiark_api_key", None)
+    if visitor.any() or not isinstance(extra, dict):
+        return visitor
+    return VisitorKeys(
+        prospeo=_read_key(str(extra.get("prospeo") or "")),
+        aiark=_read_key(str(extra.get("aiark") or "")),
+    )
+
+
 @router.post("/webhook/lead")
 async def webhook_lead(request: Request) -> PipelineResult:
-    # The key is checked before the body is parsed. A missing or wrong key
-    # is 401 even when the JSON is garbage, so validation is not an oracle
-    # and a bad payload cannot reach a paid API.
-    if config.WEBHOOK_SECRET and not _secret_ok(request.headers.get("x-webhook-secret", "")):
-        raise HTTPException(status_code=401, detail="invalid webhook secret")
+    # A wrong demo key is rejected before the body is parsed, so a bad
+    # payload cannot reach a paid API and validation is not an oracle.
+    mode, visitor = _authorize(request)
 
     declared = request.headers.get("content-length", "")
     if declared.strip().isdigit() and int(declared) > config.MAX_BODY_BYTES:
         raise HTTPException(
             status_code=413,
             detail="That submission is too large for this demo.",
-        )
-
-    try:
-        check(client_id_from(request))
-    except RateLimited as limited:
-        raise HTTPException(
-            status_code=429,
-            detail=str(limited),
-            headers={"Retry-After": str(limited.retry_after)},
         )
 
     raw = await request.body()
@@ -110,15 +164,38 @@ async def webhook_lead(request: Request) -> PipelineResult:
             status_code=422,
             detail="That submission could not be read. Send an email and a first name.",
         )
+    if isinstance(payload, dict):
+        visitor = _keys_from_body(payload, visitor)
+        if visitor.any():
+            mode = "visitor"
     try:
         lead = LeadPayload.model_validate(payload)
-    except ValidationError:
-        raise HTTPException(
-            status_code=422,
-            detail=("Check the work email and first name, then try again. "
-                    "Company, website, and message have length limits."),
+    except ValidationError as exc:
+        website = any("website" in err.get("loc", ()) for err in exc.errors())
+        detail = WEBSITE_ERROR if website else (
+            "Check the work email and first name, then try again. "
+            "Company, website, and message have length limits."
         )
-    return process_lead(lead)
+        raise HTTPException(status_code=422, detail=detail)
+
+    try:
+        if mode == "visitor":
+            check_visitor(client_id_from(request))
+        else:
+            check(client_id_from(request))
+    except RateLimited as limited:
+        raise HTTPException(
+            status_code=429,
+            detail=str(limited),
+            headers={"Retry-After": str(limited.retry_after)},
+        )
+
+    token = set_visitor_keys(visitor) if mode == "visitor" else None
+    try:
+        return process_lead(lead)
+    finally:
+        if token is not None:
+            reset_visitor_keys(token)
 
 
 def _prefers_html(request: Request) -> bool:
